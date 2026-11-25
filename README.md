@@ -38,9 +38,9 @@ boss-greet send --only 1,2,3 --yes                    # 3. 逐条打招呼（带
 需要 Python 3.10+ 和 Chrome（或 Edge）。
 
 ```bash
-pip install git+https://github.com/<you>/boss-greet.git
+pip install git+https://gitee.com/Natsu_yue/boss-greet.git
 # 或克隆后：
-git clone https://github.com/<you>/boss-greet.git && cd boss-greet
+git clone https://gitee.com/Natsu_yue/boss-greet.git && cd boss-greet
 pip install -e .
 ```
 
