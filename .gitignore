@@ -1,0 +1,24 @@
+# 本地数据与登录态，绝不入库
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# boss-greet 运行产物（默认在 ~/.boss-greet，但如果用 --data-dir . 就会落到这里）
+.chrome-profile/
+chrome-profile/
+jobs/
+logs/
+shortlist.json
+state.json
+*.jsonl
+
+# 编辑器
+.idea/
+.vscode/
+.DS_Store

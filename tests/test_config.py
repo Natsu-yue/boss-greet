@@ -1,0 +1,54 @@
+from boss_greet.cities import CITY_CODES, expand, resolve
+from boss_greet.config import Config
+
+
+def test_resolve_known_city():
+    assert resolve("上海") == "101020100"
+    assert resolve("杭州") == "101210100"
+
+
+def test_expand_region():
+    names = expand("江浙沪")
+    assert "上海" in names and "杭州" in names
+    assert all(n in CITY_CODES for n in names)
+
+
+def test_expand_multi_city_string():
+    assert expand("上海,杭州") == ["上海", "杭州"]
+    assert expand("上海，杭州") == ["上海", "杭州"]
+
+
+def test_unknown_city_returns_empty():
+    assert expand("不存在市") == []
+
+
+def test_config_defaults_are_sane(tmp_path):
+    cfg = Config.load(tmp_path)
+    assert cfg.daily_cap > 0
+    assert cfg.max_per_batch <= cfg.daily_cap
+    assert "{title}" in cfg.template
+    assert cfg.jobs_dir.parent == tmp_path
+
+
+def test_config_writes_sample_file(tmp_path):
+    cfg = Config.load(tmp_path)
+    path = cfg.write_sample_config()
+    assert path.is_file()
+    # 样例必须能被自己解析回来
+    loaded = Config.load(tmp_path)
+    assert isinstance(loaded.template, str) and "{title}" in loaded.template
+    assert loaded.daily_cap > 0
+
+
+def test_config_reads_user_values(tmp_path):
+    (tmp_path / "config.toml").write_text(
+        'template = "自定义 {title} 招呼语"\ndaily_cap = 3\nmax_per_batch = 2\n\n'
+        "[delay]\nbase = 1.5\njitter = 0.5\n",
+        encoding="utf-8",
+    )
+    cfg = Config.load(tmp_path)
+    assert cfg.template == "自定义 {title} 招呼语"
+    assert cfg.daily_cap == 3
+    assert cfg.max_per_batch == 2
+    assert cfg.delay.base == 1.5
+    assert cfg.delay.jitter == 0.5

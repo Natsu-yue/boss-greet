@@ -1,0 +1,114 @@
+from boss_greet.filters import (
+    FilterOptions,
+    apply_filters,
+    clean_title,
+    degree_rank,
+    direction_hits,
+    rank,
+    rejection_reason,
+    salary_floor,
+)
+from boss_greet.models import Job
+
+
+def make_job(**kwargs) -> Job:
+    base = dict(
+        link="https://www.zhipin.com/job_detail/1.html",
+        title="大模型应用开发工程师",
+        company="示例科技有限公司",
+        salary="20-40K·14薪",
+        city="上海",
+        experience="经验不限",
+        degree="本科",
+        tags="Python 大模型",
+    )
+    base.update(kwargs)
+    return Job(**base)
+
+
+def test_salary_floor_parses_k_range():
+    assert salary_floor(make_job(salary="20-40K·14薪")) == 20.0
+    assert salary_floor(make_job(salary="15-25K")) == 15.0
+
+
+def test_salary_floor_ignores_daily_rate():
+    assert salary_floor(make_job(salary="300-400元/天")) == 0.0
+
+
+def test_degree_rank_and_threshold():
+    assert degree_rank(make_job(degree="学历不限")) == 0
+    assert degree_rank(make_job(degree="本科")) == 3
+    assert degree_rank(make_job(degree="硕士")) == 4
+
+
+def test_master_requirement_rejected_for_bachelor():
+    job = make_job(degree="硕士")
+    assert rejection_reason(job, FilterOptions(degree="本科")) == "要求硕士"
+    assert rejection_reason(job, FilterOptions(degree="硕士")) is None
+
+
+def test_daily_rate_rejected_unless_intern_mode():
+    job = make_job(title="大模型应用开发", salary="300-400元/天")
+    assert "日薪" in (rejection_reason(job, FilterOptions()) or "")
+    assert rejection_reason(job, FilterOptions(intern=True)) is None
+
+
+def test_intern_mode_keeps_intern_title():
+    job = make_job(title="AI产品实习生", salary="200-300元/天")
+    assert rejection_reason(job, FilterOptions(intern=True)) is None
+    assert "标题含「实习」" in (rejection_reason(job, FilterOptions()) or "")
+
+
+def test_anonymous_company_rejected():
+    job = make_job(company="某大型互联网公司")
+    assert rejection_reason(job, FilterOptions()) == "匿名雇主"
+
+    job2 = make_job(company="石家庄某中型生物/制药公司")
+    assert rejection_reason(job2, FilterOptions()) == "匿名雇主"
+
+
+def test_fresh_filter_rejects_senior_experience():
+    job = make_job(experience="5-10年")
+    assert "5-10年" in (rejection_reason(job, FilterOptions(for_fresh=True)) or "")
+    assert rejection_reason(job, FilterOptions(for_fresh=False)) is None
+
+
+def test_sales_title_rejected():
+    job = make_job(title="AI产品电话销售")
+    assert "销售" in (rejection_reason(job, FilterOptions()) or "")
+
+
+def test_direction_hits():
+    job = make_job(title="低代码平台开发", tags="低代码 Java")
+    assert "低代码" in direction_hits(job)
+
+
+def test_unmatched_direction_rejected_but_all_keeps():
+    job = make_job(title="行政前台", tags="", salary="5-8K")
+    assert rejection_reason(job, FilterOptions()) == "方向不匹配"
+    assert rejection_reason(job, FilterOptions(require_direction=False)) is None
+
+
+def test_apply_filters_and_rank_prefers_higher_salary():
+    low = make_job(link="a", salary="10-15K")
+    high = make_job(link="b", salary="30-40K")
+    jobs = apply_filters([low, high], FilterOptions())
+    assert len(jobs) == 2
+    assert rank(jobs)[0].link == "b"
+
+
+def test_min_salary_rejects_low_ball():
+    job = make_job(salary="8-12K")
+    assert "薪资低于" in (rejection_reason(job, FilterOptions(min_salary=15)) or "")
+
+
+def test_clean_title_strips_noise():
+    assert clean_title("AI产品运营（J12749）") == "AI产品运营"
+    assert clean_title("AI 模型评测----应届生") == "AI 模型评测"
+    assert clean_title("【2027届秋招】Agent开发工程师（平台）") == "Agent开发工程师（平台）"
+    assert clean_title("大模型应用开发实习生-base上海") == "大模型应用开发实习生"
+    assert clean_title("AI智能应用（FDE）工程师-上市公司-包三餐") == "AI智能应用（FDE）工程师"
+
+
+def test_clean_title_keeps_plain_title():
+    assert clean_title("后端开发工程师") == "后端开发工程师"

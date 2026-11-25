@@ -1,0 +1,290 @@
+"""给单个岗位点「立即沟通」并发送招呼语。
+
+每一步都带校验：找不到按钮、输入框没落地、消息没出现在聊天记录里，都会如实报告
+`partial` / `error`，绝不假装成功。发送是不可撤销的动作，宁可失败也不要错发。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from . import greeting as greet
+from .browser import Session
+from .config import Config
+from .crawler import RiskControlError, _check_risk
+from .models import Job
+from .storage import State, append_log
+
+CHAT_INPUT_SELECTORS = ("css:#chat-input", "css:.chat-input", "css:textarea.input-area")
+
+# 「立即沟通」和「继续沟通」共用同一个 class，文本不同
+START_CHAT_SELECTORS = ("css:a.btn-startchat", "css:.btn-startchat")
+
+START_CHAT_TEXTS = ("立即沟通", "继续沟通", "投递简历")
+
+SEND_BUTTON_SELECTORS = ("css:.btn-send", "css:.send-message", "css:.chat-op .btn-send")
+
+CLOSE_SELECTORS = (
+    "css:.dialog-container .close",
+    "css:.dialog-close",
+    "css:.icon-close",
+    "css:.boss-popup__close",
+)
+
+
+@dataclass
+class SendResult:
+    link: str
+    company: str
+    title: str
+    status: str  # applied / partial / error / skipped
+    greeting: str = ""
+    error: str = ""
+    at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M:%S"))
+
+    def record(self) -> dict:
+        return {
+            "at": self.at,
+            "link": self.link,
+            "company": self.company,
+            "title": self.title,
+            "status": self.status,
+            "error": self.error,
+            "greeting": self.greeting,
+        }
+
+
+def _first(tab, selectors: Iterable[str], timeout: float = 1.5):
+    for selector in selectors:
+        try:
+            element = tab.ele(selector, timeout=timeout)
+        except Exception:
+            continue
+        if element:
+            return element
+    return None
+
+
+def _click_text(tab, text: str, timeout: float = 2.0) -> bool:
+    xpaths = (
+        f'xpath://a[contains(normalize-space(.), "{text}")]',
+        f'xpath://button[contains(normalize-space(.), "{text}")]',
+        f'xpath://*[contains(@class, "btn") and contains(normalize-space(.), "{text}")]',
+    )
+    element = _first(tab, xpaths, timeout=timeout)
+    if not element:
+        return False
+    try:
+        element.click()
+        return True
+    except Exception:
+        return False
+
+
+def _click_start_chat(tab) -> bool:
+    """优先按 class 找，退回按文本找。
+
+    BOSS 详情页同时有吸底栏和正文里两个 `a.btn-startchat`，点哪个都行；
+    改版后如果 class 变了，文本兜底通常还能命中。
+    """
+    element = _first(tab, START_CHAT_SELECTORS, timeout=2.0)
+    if element:
+        try:
+            element.click()
+            return True
+        except Exception:
+            pass
+    return any(_click_text(tab, label) for label in START_CHAT_TEXTS)
+    return False
+
+
+def _close_popups(tab) -> bool:
+    closed = False
+    for selector in CLOSE_SELECTORS:
+        try:
+            element = tab.ele(selector, timeout=0.5)
+        except Exception:
+            continue
+        if element:
+            try:
+                element.click()
+                closed = True
+                time.sleep(0.4)
+            except Exception:
+                pass
+    return closed
+
+
+def _press_enter(tab) -> None:
+    try:
+        tab.run_cdp("Input.dispatchKeyEvent", type="keyDown", windowsVirtualKeyCode=13, key="Enter")
+        tab.run_cdp("Input.dispatchKeyEvent", type="keyUp", windowsVirtualKeyCode=13, key="Enter")
+    except Exception:
+        pass
+
+
+def _body_text(tab) -> str:
+    try:
+        return tab.run_js("return document.body.innerText") or ""
+    except Exception:
+        return ""
+
+
+def is_logged_in(tab) -> bool:
+    """登录态的粗略判断：能进消息页且没被弹回登录页。"""
+    host = "https://www.zhipin.com/web/user/"
+    if (tab.url or "").startswith(host):
+        return False
+    text = _body_text(tab)
+    return "登录/注册" not in text and "扫码登录" not in text
+
+
+def ensure_login(session: Session, timeout: float = 300.0, poll: float = 3.0) -> bool:
+    tab = session.tab
+    tab.get("https://www.zhipin.com/web/geek/jobs")
+    time.sleep(1.5)
+    if is_logged_in(tab):
+        return True
+
+    print("需要登录：已经打开 BOSS 直聘登录页，请扫码（窗口不要关）。")
+    tab.get("https://www.zhipin.com/web/user/")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(poll)
+        try:
+            tab.get("https://www.zhipin.com/web/geek/jobs")
+            time.sleep(1.0)
+            if is_logged_in(tab):
+                print("登录成功，登录态已保存在 Chrome 用户目录里。")
+                return True
+        except Exception:
+            continue
+        print("  还没检测到登录，继续等待…")
+    return False
+
+
+def send_one(session: Session, job: Job, text: str, dry_run: bool = False) -> SendResult:
+    tab = session.tab
+    result = SendResult(link=job.link, company=job.company, title=job.title, greeting=text)
+
+    problems = greet.validate(text)
+    if problems:
+        result.status = "error"
+        result.error = "；".join(problems)
+        return result
+
+    try:
+        tab.get(job.link)
+        time.sleep(2.0)
+        _check_risk(tab.url, _body_text(tab))
+        _close_popups(tab)
+
+        clicked = _click_start_chat(tab)
+        if not clicked:
+            result.status = "error"
+            result.error = "没找到「立即沟通」按钮（可能已沟通过或被隐藏）"
+            return result
+        time.sleep(1.5)
+        _close_popups(tab)
+
+        box = _first(tab, CHAT_INPUT_SELECTORS, timeout=5.0)
+        if not box:
+            result.status = "error"
+            result.error = "聊天输入框没出现"
+            return result
+
+        with contextlib.suppress(Exception):
+            box.clear()
+        box.input(text)
+        time.sleep(0.4)
+
+        if dry_run:
+            result.status = "skipped"
+            result.error = "dry-run"
+            return result
+
+        send_button = _first(tab, SEND_BUTTON_SELECTORS, timeout=1.0)
+        if send_button:
+            try:
+                send_button.click()
+            except Exception:
+                _press_enter(tab)
+        else:
+            _press_enter(tab)
+
+        time.sleep(1.2)
+        marker = greet.preview(text)
+        body = _body_text(tab)
+        if marker and marker in re.sub(r"\s+", "", body):
+            result.status = "applied"
+            return result
+
+        # 再给一次机会：有些账号的发送按钮是异步出现的
+        _press_enter(tab)
+        time.sleep(1.5)
+        body = _body_text(tab)
+        if marker and marker in re.sub(r"\s+", "", body):
+            result.status = "applied"
+        else:
+            result.status = "partial"
+            result.error = "招呼语已输入但没有出现在聊天记录里，请在浏览器里手动确认"
+        return result
+    except RiskControlError as exc:
+        result.status = "error"
+        result.error = str(exc)
+        return result
+    except Exception as exc:
+        result.status = "error"
+        result.error = f"{type(exc).__name__}: {exc}"
+        return result
+
+
+def send_batch(
+    session: Session,
+    jobs: list[Job],
+    cfg: Config,
+    state: State,
+    dry_run: bool = False,
+    log: bool = True,
+) -> list[SendResult]:
+    results: list[SendResult] = []
+    budget = cfg.daily_cap - state.sent_today()
+    if budget <= 0:
+        print(f"今天已经发过 {state.sent_today()} 条，达到上限 {cfg.daily_cap}。明天再来。")
+        return results
+
+    queue = [j for j in jobs if not state.was_sent(j.link)]
+    skipped = len(jobs) - len(queue)
+    if skipped:
+        print(f"跳过 {skipped} 个之前已经打过的岗位。")
+    queue = queue[: min(len(queue), cfg.max_per_batch, budget)]
+    if not queue:
+        print("没有新的可发送岗位。")
+        return results
+
+    print(f"本次将发送 {len(queue)} 条（今日配额剩 {budget} 条）\n")
+    for index, job in enumerate(queue, 1):
+        text = greet.render(cfg.template, job)
+        print(f"[{index}/{len(queue)}] {job.display()}")
+        print(f"    {text}")
+        result = send_one(session, job, text, dry_run=dry_run)
+        results.append(result)
+        print(f"    → {result.status}" + (f"（{result.error}）" if result.error else ""))
+
+        if log:
+            append_log(cfg.logs_dir, result.record())
+        if result.status == "applied":
+            state.mark_sent(job.link, {"company": job.company, "title": job.title})
+
+        if index < len(queue):
+            wait = cfg.delay.between_jobs()
+            print(f"    等待 {wait:.1f}s…\n")
+            time.sleep(wait)
+
+    applied = sum(1 for r in results if r.status == "applied")
+    print(f"\n完成：成功 {applied} / {len(results)}")
+    return results

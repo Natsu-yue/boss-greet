@@ -1,0 +1,60 @@
+import json
+from pathlib import Path
+
+from boss_greet.models import Job
+from boss_greet.storage import (
+    State,
+    append_log,
+    load_all_jobs,
+    load_shortlist,
+    save_shortlist,
+    write_jobs_csv,
+)
+
+
+def make_job(link: str, **kwargs) -> Job:
+    base = dict(title="大模型应用开发工程师", company="公司", salary="20-40K", city="上海")
+    base.update(kwargs)
+    return Job(link=link, **base)
+
+
+def test_csv_roundtrip(tmp_path: Path):
+    path = tmp_path / "jobs.csv"
+    jobs = [make_job("a"), make_job("b")]
+    write_jobs_csv(path, jobs)
+    loaded = load_all_jobs(tmp_path)
+    assert [j.link for j in loaded] == ["a", "b"]
+    assert loaded[0].title == "大模型应用开发工程师"
+
+
+def test_load_all_jobs_dedupes_by_link(tmp_path: Path):
+    write_jobs_csv(tmp_path / "one.csv", [make_job("a")])
+    write_jobs_csv(tmp_path / "two.csv", [make_job("a"), make_job("b")])
+    assert len(load_all_jobs(tmp_path)) == 2
+
+
+def test_shortlist_roundtrip_keeps_index(tmp_path: Path):
+    path = tmp_path / "shortlist.json"
+    save_shortlist(path, [make_job("a"), make_job("b")])
+    rows = load_shortlist(path)
+    assert rows[0]["index"] == 1
+    assert rows[1]["link"] == "b"
+
+
+def test_state_tracks_sent_and_daily_count(tmp_path: Path):
+    state = State(tmp_path / "state.json")
+    assert state.sent_today() == 0
+    state.mark_sent("a", {"company": "A"})
+    state.mark_sent("a", {"company": "A"})
+    assert state.was_sent("a")
+    assert state.sent_today() == 2
+
+    reloaded = State(tmp_path / "state.json")
+    assert reloaded.sent_today() == 2
+    assert "a" in reloaded.data["sent"]
+
+
+def test_append_log_writes_jsonl(tmp_path: Path):
+    path = append_log(tmp_path, {"status": "applied", "link": "a"})
+    lines = path.read_text(encoding="utf-8").strip().splitlines()
+    assert json.loads(lines[0])["status"] == "applied"

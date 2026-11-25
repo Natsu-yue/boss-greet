@@ -1,0 +1,285 @@
+"""命令行入口。
+
+设计原则：**危险动作必须显式确认**。``send`` 不带 ``--yes`` 只打印，不会碰浏览器。
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import __version__
+from .cities import all_cities, expand
+from .config import Config, default_data_dir
+from .crawler import RiskControlError, crawl
+from .filters import (
+    FilterOptions,
+    apply_filters,
+    explain,
+    rank,
+    summarize_by_direction,
+)
+from .models import Job
+from .storage import (
+    State,
+    load_all_jobs,
+    load_shortlist,
+    save_shortlist,
+    write_jobs_csv,
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="boss-greet",
+        description="BOSS 直聘自动打招呼 CLI（本地运行、限速、可审计）",
+    )
+    parser.add_argument("--version", action="version", version=f"boss-greet {__version__}")
+    parser.add_argument("--data-dir", type=Path, default=None, help="数据目录，默认 ~/.boss-greet")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="初始化数据目录与配置样例")
+    sub.add_parser("cities", help="列出支持的城市")
+    sub.add_parser("status", help="查看已发送统计与今日配额")
+
+    login = sub.add_parser("login", help="打开浏览器扫码登录（登录态本地持久化）")
+    login.add_argument("--timeout", type=float, default=300.0, help="等待扫码的秒数")
+
+    crawl_cmd = sub.add_parser("crawl", help="按关键词+城市抓岗位到本地 CSV")
+    crawl_cmd.add_argument("-p", "--position", action="append", required=True,
+                           help="关键词，可重复或用逗号分隔")
+    crawl_cmd.add_argument("-c", "--city", required=True, help="城市名，支持「江浙沪」这类大区")
+    crawl_cmd.add_argument("-n", "--count", type=int, default=15, help="每个关键词×城市抓多少条")
+    crawl_cmd.add_argument("--headless", action="store_true", help="无头模式（可能更容易被识别）")
+
+    list_cmd = sub.add_parser("list", help="过滤本地 CSV，生成候选清单")
+    list_cmd.add_argument("--intern", action="store_true", help="找实习：保留日薪与实习/助理岗")
+    list_cmd.add_argument("--for-fresh", action="store_true", help="只要应届/在校/经验不限")
+    list_cmd.add_argument("--min-salary", type=float, default=0.0, help="月薪下限（K）")
+    list_cmd.add_argument("--degree", default=None, help="你的学历：大专/本科/硕士/博士")
+    list_cmd.add_argument("--all", action="store_true", help="不按方向过滤")
+    list_cmd.add_argument("--limit", type=int, default=40, help="最多显示多少条")
+    list_cmd.add_argument("--explain", action="store_true", help="同时打印被剔除岗位的原因")
+
+    send_cmd = sub.add_parser("send", help="给候选清单里的岗位点「立即沟通」并发招呼语")
+    send_cmd.add_argument("--only", required=True, help="序号，如 1,3,5 或 2-8")
+    send_cmd.add_argument("--max", type=int, default=None, help="本次最多发多少（默认取配置）")
+    send_cmd.add_argument("--yes", action="store_true", help="确认真的发送（不加只打印）")
+    send_cmd.add_argument("--dry-run", action="store_true", help="只打印，不碰浏览器")
+    send_cmd.add_argument("--headless", action="store_true", help="无头模式")
+
+    return parser
+
+
+def _expand_keywords(values: list[str]) -> list[str]:
+    out: list[str] = []
+    for value in values:
+        for part in value.replace("，", ",").split(","):
+            part = part.strip()
+            if part:
+                out.append(part)
+    return out
+
+
+def cmd_init(cfg: Config) -> int:
+    cfg.ensure_dirs()
+    path = cfg.write_sample_config()
+    print(f"数据目录：{cfg.data_dir}")
+    print(f"配置样例：{path}")
+    print("\n下一步：")
+    print("  1) boss-greet login")
+    print('  2) boss-greet crawl -p "大模型应用开发" -c 上海 -n 15')
+    print("  3) boss-greet list --for-fresh --intern")
+    print("  4) boss-greet send --only 1,2,3 --yes")
+    return 0
+
+
+def cmd_cities() -> int:
+    names = all_cities()
+    print(f"支持 {len(names)} 个城市（也可以用 --city 传「江浙沪」这类大区）：\n")
+    width = 6
+    for i in range(0, len(names), width):
+        print("  " + "  ".join(f"{n:<4}" for n in names[i: i + width]))
+    return 0
+
+
+def cmd_status(cfg: Config) -> int:
+    state = State(cfg.state_path)
+    total = len(state.data["sent"])
+    today = state.sent_today()
+    print(f"今日已发：{today} / {cfg.daily_cap}")
+    print(f"累计已发：{total}")
+    if state.data["sent"]:
+        recent = sorted(state.data["sent"].items(), key=lambda kv: kv[1].get("at", ""))[-5:]
+        print("\n最近 5 条：")
+        for link, meta in recent:
+            print(f"  {meta.get('at', '')}  {meta.get('company', '')} | {meta.get('title', '')}")
+            print(f"    {link}")
+    return 0
+
+
+def cmd_login(cfg: Config, args) -> int:
+    from .browser import Session
+    from .sender import ensure_login
+
+    cfg.ensure_dirs()
+    with Session(cfg.browser_port, cfg.profile_dir, headless=False) as session:
+        if ensure_login(session, timeout=args.timeout):
+            return 0
+    print("没等到登录。浏览器窗口保持打开的话，扫码后重跑 `boss-greet login` 即可。")
+    return 1
+
+
+def cmd_crawl(cfg: Config, args) -> int:
+    from .browser import Session
+
+    cfg.ensure_dirs()
+    keywords = _expand_keywords(args.position)
+    cities = expand(args.city)
+    if not cities:
+        print(f"没收录城市「{args.city}」，用 `boss-greet cities` 查看支持的城市")
+        return 2
+
+    print(f"关键词：{', '.join(keywords)}")
+    print(f"城市：{', '.join(cities)}")
+    print(f"每格抓取：{args.count} 条\n")
+
+    try:
+        with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
+            jobs = crawl(session, keywords, cities, count=args.count, on_progress=print)
+    except RiskControlError as exc:
+        print(f"\n停止：{exc}")
+        return 3
+
+    if not jobs:
+        print("一条都没抓到。先确认登录态：boss-greet login")
+        return 1
+
+    stamp = ""
+    import time as _time
+
+    stamp = _time.strftime("%Y%m%d-%H%M")
+    out = cfg.jobs_dir / f"crawl-{stamp}.csv"
+    write_jobs_csv(out, jobs)
+    print(f"\n共 {len(jobs)} 条，已写入 {out}")
+    print("下一步：boss-greet list --for-fresh  （找实习加 --intern）")
+    return 0
+
+
+def cmd_list(cfg: Config, args) -> int:
+    cfg.ensure_dirs()
+    jobs = load_all_jobs(cfg.jobs_dir)
+    if not jobs:
+        print("本地还没有岗位数据，先跑 `boss-greet crawl`")
+        return 1
+
+    opts = FilterOptions(
+        intern=args.intern or cfg.intern_mode,
+        for_fresh=args.for_fresh,
+        min_salary=args.min_salary,
+        degree=args.degree or cfg.degree,
+        require_direction=not args.all,
+    )
+    passed = rank(apply_filters(jobs, opts))
+    print(f"原始 {len(jobs)} 条 → 通过 {len(passed)} 条")
+    if passed:
+        counts = summarize_by_direction(passed)
+        print("方向分布：" + "、".join(f"{k}{v}" for k, v in counts.items() if v))
+    print()
+
+    shown = passed[: args.limit]
+    for index, job in enumerate(shown, 1):
+        print(f"{index:3d}. {job.company} | {job.title} | {job.salary} | {job.city} | "
+              f"{job.experience} | {job.degree}")
+
+    save_shortlist(cfg.shortlist_path, shown)
+    print(f"\n候选清单已写入 {cfg.shortlist_path}（共 {len(shown)} 条，send 的序号依据它）")
+
+    if args.explain:
+        print("\n被剔除的部分岗位（前 15 条）：")
+        for line in explain(jobs, opts):
+            print(f"  {line}")
+    return 0
+
+
+def _parse_indices(spec: str) -> list[int]:
+    out: list[int] = []
+    for part in spec.replace("，", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start, end = part.split("-", 1)
+            out.extend(range(int(start), int(end) + 1))
+        else:
+            out.append(int(part))
+    return out
+
+
+def cmd_send(cfg: Config, args) -> int:
+    from .browser import Session
+    from .sender import send_batch
+
+    cfg.ensure_dirs()
+    try:
+        rows = load_shortlist(cfg.shortlist_path)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    by_index = {int(row["index"]): Job.from_row(row) for row in rows}
+    wanted = _parse_indices(args.only)
+    jobs = [by_index[i] for i in wanted if i in by_index]
+    if not jobs:
+        print("没选中任何岗位，检查 --only 的序号")
+        return 1
+
+    if args.max:
+        cfg.max_per_batch = args.max
+
+    from . import greeting as greet
+
+    print(f"选中 {len(jobs)} 个岗位：\n")
+    for job in jobs:
+        print(f"  {job.display()}")
+        print(f"    {greet.render(cfg.template, job)}\n")
+
+    if not args.yes or args.dry_run:
+        print("以上只是预览，什么都没发。")
+        print("确认无误后加 --yes 真正发送：boss-greet send --only ... --yes")
+        return 0
+
+    state = State(cfg.state_path)
+    with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
+        results = send_batch(session, jobs, cfg, state, dry_run=False)
+
+    applied = sum(1 for r in results if r.status == "applied")
+    return 0 if applied else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cfg = Config.load(args.data_dir or default_data_dir())
+
+    if args.command == "init":
+        return cmd_init(cfg)
+    if args.command == "cities":
+        return cmd_cities()
+    if args.command == "status":
+        return cmd_status(cfg)
+    if args.command == "login":
+        return cmd_login(cfg, args)
+    if args.command == "crawl":
+        return cmd_crawl(cfg, args)
+    if args.command == "list":
+        return cmd_list(cfg, args)
+    if args.command == "send":
+        return cmd_send(cfg, args)
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

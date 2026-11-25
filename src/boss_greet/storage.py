@@ -1,0 +1,106 @@
+"""落盘：岗位 CSV、候选清单、已发送状态、发送日志。
+
+全部用明文文件，没有数据库——出问题时你能直接打开看，也方便进 git 忽略后备份。
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import time
+from pathlib import Path
+
+from .models import CSV_FIELDS, Job
+
+
+def write_jobs_csv(path: Path, jobs: list[Job]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        for job in jobs:
+            writer.writerow(job.to_row())
+    return path
+
+
+def read_jobs_csv(path: Path) -> list[Job]:
+    with path.open("r", encoding="utf-8-sig", newline="") as fh:
+        return [Job.from_row(row) for row in csv.DictReader(fh)]
+
+
+def load_all_jobs(jobs_dir: Path) -> list[Job]:
+    """读 jobs 目录下所有 CSV 并按 link 去重。"""
+    jobs: list[Job] = []
+    seen: set[str] = set()
+    for path in sorted(jobs_dir.rglob("*.csv")):
+        try:
+            for job in read_jobs_csv(path):
+                if job.link and job.link not in seen:
+                    seen.add(job.link)
+                    jobs.append(job)
+        except Exception as exc:
+            print(f"[warn] 读不了 {path}：{exc}")
+    return jobs
+
+
+def save_shortlist(path: Path, jobs: list[Job]) -> Path:
+    payload = []
+    for index, job in enumerate(jobs, 1):
+        row = job.to_row()
+        row["index"] = index
+        payload.append(row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def load_shortlist(path: Path) -> list[dict]:
+    if not path.is_file():
+        raise FileNotFoundError(f"没有候选清单 {path}，先跑 `boss-greet list`")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class State:
+    """已发送过的岗位 + 当日计数。"""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.data: dict = {"sent": {}, "daily": {}}
+        self.load()
+
+    def load(self) -> None:
+        if self.path.is_file():
+            try:
+                self.data = json.loads(self.path.read_text(encoding="utf-8"))
+            except Exception:
+                self.data = {"sent": {}, "daily": {}}
+        self.data.setdefault("sent", {})
+        self.data.setdefault("daily", {})
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def today() -> str:
+        return time.strftime("%Y-%m-%d")
+
+    def was_sent(self, link: str) -> bool:
+        return link in self.data["sent"]
+
+    def sent_today(self) -> int:
+        return int(self.data["daily"].get(self.today(), 0))
+
+    def mark_sent(self, link: str, note: dict | None = None) -> None:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.data["sent"][link] = {"at": stamp, **(note or {})}
+        self.data["daily"][self.today()] = self.sent_today() + 1
+        self.save()
+
+
+def append_log(logs_dir: Path, record: dict) -> Path:
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    path = logs_dir / f"apply-{time.strftime('%Y%m%d')}.jsonl"
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return path
