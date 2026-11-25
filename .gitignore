@@ -10,6 +10,7 @@ dist/
 .ruff_cache/
 
 # boss-greet 运行产物（默认在 ~/.boss-greet，但如果用 --data-dir . 就会落到这里）
+.data/
 .chrome-profile/
 chrome-profile/
 jobs/
