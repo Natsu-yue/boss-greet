@@ -7,6 +7,7 @@ from boss_greet.storage import (
     append_log,
     load_all_jobs,
     load_shortlist,
+    partition_sent,
     save_shortlist,
     write_jobs_csv,
 )
@@ -58,3 +59,11 @@ def test_append_log_writes_jsonl(tmp_path: Path):
     path = append_log(tmp_path, {"status": "applied", "link": "a"})
     lines = path.read_text(encoding="utf-8").strip().splitlines()
     assert json.loads(lines[0])["status"] == "applied"
+
+
+def test_partition_sent_splits_already_contacted(tmp_path: Path):
+    state = State(tmp_path / "state.json")
+    state.mark_sent("a", {"company": "A公司"})
+    unsent, sent = partition_sent([make_job("a"), make_job("b")], state)
+    assert [j.link for j in unsent] == ["b"]
+    assert [j.link for j in sent] == ["a"]

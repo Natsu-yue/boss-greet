@@ -104,3 +104,19 @@ def append_log(logs_dir: Path, record: dict) -> Path:
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     return path
+
+
+def partition_sent(jobs: list[Job], state: State) -> tuple[list[Job], list[Job]]:
+    """把候选拆成（没投过, 投过）两组。
+
+    候选清单里混着已经打过招呼的岗位是常见情况：今天 list 一次、明天再 list 一次，
+    同一批岗位还在池子里。默认把它们剔掉，避免"挑了半天序号，send 时被静默跳过"。
+    """
+    unsent: list[Job] = []
+    sent: list[Job] = []
+    for job in jobs:
+        if state.was_sent(job.link):
+            sent.append(job)
+        else:
+            unsent.append(job)
+    return unsent, sent

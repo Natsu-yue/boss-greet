@@ -25,6 +25,7 @@ from .storage import (
     State,
     load_all_jobs,
     load_shortlist,
+    partition_sent,
     save_shortlist,
     write_jobs_csv,
 )
@@ -61,6 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
     list_cmd.add_argument("--all", action="store_true", help="不按方向过滤")
     list_cmd.add_argument("--limit", type=int, default=40, help="最多显示多少条")
     list_cmd.add_argument("--explain", action="store_true", help="同时打印被剔除岗位的原因")
+    list_cmd.add_argument(
+        "--include-sent", action="store_true",
+        help="把已经打过招呼的岗位也列出来（默认跳过）",
+    )
 
     send_cmd = sub.add_parser("send", help="给候选清单里的岗位点「立即沟通」并发招呼语")
     send_cmd.add_argument("--only", required=True, help="序号，如 1,3,5 或 2-8")
@@ -182,13 +187,24 @@ def cmd_list(cfg: Config, args) -> int:
         require_direction=not args.all,
     )
     passed = rank(apply_filters(jobs, opts))
+
+    state = State(cfg.state_path)
+    if args.include_sent:
+        unsent, already = passed, []
+    else:
+        unsent, already = partition_sent(passed, state)
+
     print(f"原始 {len(jobs)} 条 → 通过 {len(passed)} 条")
-    if passed:
-        counts = summarize_by_direction(passed)
+    if already:
+        print(f"其中 {len(already)} 条已经打过招呼，默认跳过"
+              "（要看它们加 --include-sent）")
+    print(f"可选 {len(unsent)} 条")
+    if unsent:
+        counts = summarize_by_direction(unsent)
         print("方向分布：" + "、".join(f"{k}{v}" for k, v in counts.items() if v))
     print()
 
-    shown = passed[: args.limit]
+    shown = unsent[: args.limit]
     for index, job in enumerate(shown, 1):
         print(f"{index:3d}. {job.company} | {job.title} | {job.salary} | {job.city} | "
               f"{job.experience} | {job.degree}")

@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+
+from boss_greet.cli import main
+from boss_greet.models import Job
+from boss_greet.storage import State, write_jobs_csv
+
+
+def make_job(link: str, **kwargs) -> Job:
+    base = dict(
+        title="大模型应用开发工程师",
+        company="示例科技",
+        salary="20-40K",
+        city="上海",
+        experience="经验不限",
+        degree="本科",
+        tags="大模型 Python",
+    )
+    base.update(kwargs)
+    return Job(link=link, **base)
+
+
+def seed(tmp_path: Path, jobs: list[Job]) -> None:
+    write_jobs_csv(tmp_path / "jobs" / "crawl-test.csv", jobs)
+
+
+def test_list_skips_already_contacted(tmp_path: Path, capsys):
+    seed(tmp_path, [make_job("https://x/1"), make_job("https://x/2")])
+    state = State(tmp_path / "state.json")
+    state.mark_sent("https://x/1", {"company": "示例科技"})
+
+    code = main(["--data-dir", str(tmp_path), "list", "--for-fresh"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "已经打过招呼" in out
+    rows = json.loads((tmp_path / "shortlist.json").read_text(encoding="utf-8"))
+    assert len(rows) == 1
+    assert rows[0]["link"] == "https://x/2"
+
+
+def test_list_include_sent_shows_everything(tmp_path: Path, capsys):
+    seed(tmp_path, [make_job("https://x/1"), make_job("https://x/2")])
+    state = State(tmp_path / "state.json")
+    state.mark_sent("https://x/1", {"company": "示例科技"})
+
+    code = main(["--data-dir", str(tmp_path), "list", "--for-fresh", "--include-sent"])
+
+    assert code == 0
+    rows = json.loads((tmp_path / "shortlist.json").read_text(encoding="utf-8"))
+    assert len(rows) == 2
+
+
+def test_list_without_data_returns_error(tmp_path: Path, capsys):
+    code = main(["--data-dir", str(tmp_path), "list"])
+    assert code == 1
+    assert "先跑" in capsys.readouterr().out

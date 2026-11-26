@@ -106,11 +106,21 @@ class Config:
         if not path.is_file():
             return
         try:
-            import tomllib
-        except ModuleNotFoundError:  # pragma: no cover - 3.10 才有 tomllib? 实际 3.11+
-            return
+            import tomllib as _toml
+        except ModuleNotFoundError:
+            # Python 3.10 没有 tomllib；有 tomli 就用它，否则如实告知配置被忽略。
+            # 静默回落到默认值是最难排查的失败方式，尤其用户明明写了配置。
+            try:
+                import tomli as _toml  # type: ignore[no-redef]
+            except ModuleNotFoundError:
+                print(
+                    f"[warn] 读 {path} 需要 tomli（Python 3.10），本次用默认配置。"
+                    " 修复：pip install tomli",
+                    file=sys.stderr,
+                )
+                return
         try:
-            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+            raw = _toml.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:
             print(f"[warn] 读不了 {path}：{exc}，用默认配置", file=sys.stderr)
             return
