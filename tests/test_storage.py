@@ -5,8 +5,10 @@ from boss_greet.models import Job
 from boss_greet.storage import (
     State,
     append_log,
+    contacted_companies,
     load_all_jobs,
     load_shortlist,
+    partition_by_company,
     partition_sent,
     save_shortlist,
     write_jobs_csv,
@@ -67,3 +69,20 @@ def test_partition_sent_splits_already_contacted(tmp_path: Path):
     unsent, sent = partition_sent([make_job("a"), make_job("b")], state)
     assert [j.link for j in unsent] == ["b"]
     assert [j.link for j in sent] == ["a"]
+
+
+def test_contacted_companies_reads_state(tmp_path: Path):
+    state = State(tmp_path / "state.json")
+    state.mark_sent("a", {"company": "甲公司"})
+    state.mark_sent("b", {"company": "乙公司"})
+    assert contacted_companies(state) == {"甲公司", "乙公司"}
+
+
+def test_partition_by_company_skips_same_employer(tmp_path: Path):
+    state = State(tmp_path / "state.json")
+    state.mark_sent("a", {"company": "甲公司"})
+    jobs = [make_job("a", company="甲公司"), make_job("b", company="甲公司"),
+            make_job("c", company="丙公司")]
+    fresh, skipped = partition_by_company(jobs, state)
+    assert [j.link for j in fresh] == ["c"]
+    assert [j.link for j in skipped] == ["a", "b"]

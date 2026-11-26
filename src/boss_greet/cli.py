@@ -25,6 +25,7 @@ from .storage import (
     State,
     load_all_jobs,
     load_shortlist,
+    partition_by_company,
     partition_sent,
     save_shortlist,
     write_jobs_csv,
@@ -65,6 +66,10 @@ def build_parser() -> argparse.ArgumentParser:
     list_cmd.add_argument(
         "--include-sent", action="store_true",
         help="把已经打过招呼的岗位也列出来（默认跳过）",
+    )
+    list_cmd.add_argument(
+        "--allow-same-company", action="store_true",
+        help="允许同一家公司的其他岗位（默认公司打过招呼就跳过）",
     )
 
     send_cmd = sub.add_parser("send", help="给候选清单里的岗位点「立即沟通」并发招呼语")
@@ -198,10 +203,19 @@ def cmd_list(cfg: Config, args) -> int:
     else:
         unsent, already = partition_sent(passed, state)
 
+    same_company: list[Job] = []
+    if not args.allow_same_company:
+        unsent, same_company = partition_by_company(unsent, state)
+
     print(f"原始 {len(jobs)} 条 → 通过 {len(passed)} 条")
     if already:
         print(f"其中 {len(already)} 条已经打过招呼，默认跳过"
               "（要看它们加 --include-sent）")
+    if same_company:
+        print(f"另有 {len(same_company)} 条属于已打过招呼的公司，默认跳过"
+              "（要投同公司其他岗位加 --allow-same-company）")
+        for job in same_company[:5]:
+            print(f"   · {job.company} | {job.title}")
     print(f"可选 {len(unsent)} 条")
     if unsent:
         counts = summarize_by_direction(unsent)

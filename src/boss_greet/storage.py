@@ -120,3 +120,33 @@ def partition_sent(jobs: list[Job], state: State) -> tuple[list[Job], list[Job]]
         else:
             unsent.append(job)
     return unsent, sent
+
+
+def contacted_companies(state: State) -> set[str]:
+    """已经建立过聊天的公司名。
+
+    HR 是按公司算的：同一家公司挂五个岗位，背后可能是同一个招聘账号。已经打过招呼
+    的公司换个岗位再发一遍，对 HR 就是重复骚扰——这跟"同一个链接发两次"是两回事，
+    只按链接去重挡不住。
+    """
+    names = set()
+    for meta in state.data.get("sent", {}).values():
+        company = str(meta.get("company") or "").strip()
+        if company:
+            names.add(company)
+    return names
+
+
+def partition_by_company(
+    jobs: list[Job], state: State
+) -> tuple[list[Job], list[Job]]:
+    """把候选拆成（公司没接触过, 公司已接触过）两组。"""
+    companies = contacted_companies(state)
+    fresh: list[Job] = []
+    skipped: list[Job] = []
+    for job in jobs:
+        if job.company and job.company.strip() in companies:
+            skipped.append(job)
+        else:
+            fresh.append(job)
+    return fresh, skipped

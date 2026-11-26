@@ -25,9 +25,10 @@ def seed(tmp_path: Path, jobs: list[Job]) -> None:
 
 
 def test_list_skips_already_contacted(tmp_path: Path, capsys):
-    seed(tmp_path, [make_job("https://x/1"), make_job("https://x/2")])
+    seed(tmp_path, [make_job("https://x/1", company="甲公司"),
+                    make_job("https://x/2", company="乙公司")])
     state = State(tmp_path / "state.json")
-    state.mark_sent("https://x/1", {"company": "示例科技"})
+    state.mark_sent("https://x/1", {"company": "甲公司"})
 
     code = main(["--data-dir", str(tmp_path), "list", "--for-fresh"])
     out = capsys.readouterr().out
@@ -40,11 +41,13 @@ def test_list_skips_already_contacted(tmp_path: Path, capsys):
 
 
 def test_list_include_sent_shows_everything(tmp_path: Path, capsys):
-    seed(tmp_path, [make_job("https://x/1"), make_job("https://x/2")])
+    seed(tmp_path, [make_job("https://x/1", company="甲公司"),
+                    make_job("https://x/2", company="乙公司")])
     state = State(tmp_path / "state.json")
-    state.mark_sent("https://x/1", {"company": "示例科技"})
+    state.mark_sent("https://x/1", {"company": "甲公司"})
 
-    code = main(["--data-dir", str(tmp_path), "list", "--for-fresh", "--include-sent"])
+    code = main(["--data-dir", str(tmp_path), "list", "--for-fresh",
+                 "--include-sent", "--allow-same-company"])
 
     assert code == 0
     rows = json.loads((tmp_path / "shortlist.json").read_text(encoding="utf-8"))
@@ -55,3 +58,33 @@ def test_list_without_data_returns_error(tmp_path: Path, capsys):
     code = main(["--data-dir", str(tmp_path), "list"])
     assert code == 1
     assert "先跑" in capsys.readouterr().out
+
+
+def test_list_skips_same_company_by_default(tmp_path: Path, capsys):
+    seed(tmp_path, [make_job("https://x/1", company="甲公司"),
+                    make_job("https://x/2", company="甲公司"),
+                    make_job("https://x/3", company="丙公司")])
+    state = State(tmp_path / "state.json")
+    state.mark_sent("https://x/1", {"company": "甲公司"})
+
+    code = main(["--data-dir", str(tmp_path), "list", "--for-fresh"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "属于已打过招呼的公司" in out
+    rows = json.loads((tmp_path / "shortlist.json").read_text(encoding="utf-8"))
+    assert [r["company"] for r in rows] == ["丙公司"]
+
+
+def test_list_allow_same_company_keeps_them(tmp_path: Path):
+    seed(tmp_path, [make_job("https://x/1", company="甲公司"),
+                    make_job("https://x/2", company="甲公司")])
+    state = State(tmp_path / "state.json")
+    state.mark_sent("https://x/1", {"company": "甲公司"})
+
+    code = main(["--data-dir", str(tmp_path), "list", "--for-fresh",
+                 "--allow-same-company"])
+
+    assert code == 0
+    rows = json.loads((tmp_path / "shortlist.json").read_text(encoding="utf-8"))
+    assert [r["link"] for r in rows] == ["https://x/2"]
