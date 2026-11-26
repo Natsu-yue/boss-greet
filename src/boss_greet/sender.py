@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import time
 from collections.abc import Iterable
@@ -206,6 +207,40 @@ def _input_value(box) -> str:
     return ""
 
 
+CONFIRM_WORDS = ("确定", "确认", "我知道了", "知道了", "同意", "继续")
+
+DIALOG_CONFIRM_JS = """
+const words = __WORDS__;
+const btns = Array.from(document.querySelectorAll('a, button'));
+for (const b of btns) {
+  const t = (b.innerText || '').trim();
+  if (!words.includes(t)) continue;
+  if (/disabled/.test(String(b.className))) continue;
+  const r = b.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) continue;   // 只点可见的
+  b.click();
+  return t;
+}
+return '';
+"""
+
+
+def _confirm_dialogs(tab) -> str:
+    """点掉「确定/确认」这类确认框。
+
+    首次给某个岗位打招呼时，BOSS 会先弹一个隐私保护提示，确认后才跳转聊天页。
+    不处理这个弹窗，就会一直等不到输入框。
+    """
+    js = DIALOG_CONFIRM_JS.replace("__WORDS__", json.dumps(list(CONFIRM_WORDS), ensure_ascii=False))
+    try:
+        clicked = tab.run_js(js)
+    except Exception:
+        return ""
+    if clicked:
+        time.sleep(0.6)
+    return str(clicked or "")
+
+
 def _safe_input_value(box) -> str:
     """读输入框内容；元素可能因为页面重渲染而失效，读不到就当作空。"""
     try:
@@ -267,14 +302,21 @@ def send_one(
             result.error = "没找到「立即沟通」按钮（可能已沟通过或被隐藏）"
             return result
 
-        # 点击后 BOSS 会把当前标签页导航到 /web/geek/chat，聊天框在新页面上
-        box = _wait_for_chat_input(tab, timeout=12.0)
+        # 首次打招呼 BOSS 会弹隐私保护确认框，必须点掉才跳转聊天页
+        box = _wait_for_chat_input(tab, timeout=5.0)
         if not box:
+            confirmed = _confirm_dialogs(tab)
+            if confirmed:
+                print(f"    已确认弹窗「{confirmed}」")
+            box = _wait_for_chat_input(tab, timeout=8.0)
+        if not box:
+            # 点完之后按钮通常会变成「继续沟通」，再点一次即可进聊天页
             _close_popups(tab)
-            box = _wait_for_chat_input(tab, timeout=3.0)
+            if _click_start_chat(tab):
+                box = _wait_for_chat_input(tab, timeout=8.0)
         if not box:
             result.status = "error"
-            result.error = "聊天输入框没出现（页面可能改版或未跳到聊天页）"
+            result.error = "聊天输入框没出现（页面可能改版、弹窗未关或未跳到聊天页）"
             return result
 
         # 先点一下把焦点给输入框，否则后面的回车发不出去
