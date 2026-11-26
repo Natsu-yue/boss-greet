@@ -68,10 +68,24 @@ boss-greet send --only 1,2,3          # 只打印，不碰浏览器
 | `boss-greet login` | 扫码登录，登录态持久化在 `chrome-profile/` |
 | `boss-greet cities` | 列出支持的城市（也可传「江浙沪」「珠三角」这类大区） |
 | `boss-greet crawl -p 词 -c 城市 -n 15` | 抓岗位，写 `jobs/crawl-时间.tsv`（CSV） |
-| `boss-greet list [--intern] [--for-fresh] [--min-salary 15] [--degree 本科]` | 过滤并生成候选清单 |
+| `boss-greet list [--intern] [--for-fresh] [--min-salary 15] [--degree 本科]` | 过滤并生成候选清单（默认跳过已打过招呼的岗位） |
 | `boss-greet list --explain` | 同时打印被剔除岗位的原因，方便调规则 |
+| `boss-greet list --include-sent` | 把已投过的岗位也列出来 |
 | `boss-greet send --only 1,3,5 [--yes]` | 打招呼；不带 `--yes` 只预览 |
+| `boss-greet send --only 1,3,5 --rehearse` | 演练：打字但不发送，用于验证选择器 |
 | `boss-greet status` | 今日配额与最近发送记录 |
+
+### 先演练，再发送
+
+站点改版或第一次用时，用 `--rehearse` 跑一遍：它会打开详情页、点「立即沟通」、
+把招呼语打进输入框、确认文字真的落下，然后清空——**一个字都不会发出去**。
+
+```bash
+boss-greet send --only 1 --rehearse
+```
+
+输出 `rehearsed` 说明抓取、点击、输入这条链路是好的；输出 `error` 并说明原因时，
+先照着 `docs/architecture.md` 的选择器表排查，再考虑真的发送。
 
 全局参数：`--data-dir <路径>` 可以把数据放到别处（比如跟着仓库走）。
 

@@ -72,6 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
     send_cmd.add_argument("--max", type=int, default=None, help="本次最多发多少（默认取配置）")
     send_cmd.add_argument("--yes", action="store_true", help="确认真的发送（不加只打印）")
     send_cmd.add_argument("--dry-run", action="store_true", help="只打印，不碰浏览器")
+    send_cmd.add_argument(
+        "--rehearse", action="store_true",
+        help="演练：打开聊天、输入招呼语、校验落点，然后清空——不发送任何消息",
+    )
     send_cmd.add_argument("--headless", action="store_true", help="无头模式")
 
     return parser
@@ -261,14 +265,20 @@ def cmd_send(cfg: Config, args) -> int:
         print(f"  {job.display()}")
         print(f"    {greet.render(cfg.template, job)}\n")
 
-    if not args.yes or args.dry_run:
+    if args.dry_run or (not args.yes and not args.rehearse):
         print("以上只是预览，什么都没发。")
-        print("确认无误后加 --yes 真正发送：boss-greet send --only ... --yes")
+        if not args.rehearse:
+            print("确认无误后加 --yes 真正发送：boss-greet send --only ... --yes")
+            print("想先验证选择器还能用，加 --rehearse（会打字但不会发送）")
         return 0
 
     state = State(cfg.state_path)
     with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
-        results = send_batch(session, jobs, cfg, state, dry_run=False)
+        results = send_batch(session, jobs, cfg, state, dry_run=False, rehearse=args.rehearse)
+
+    if args.rehearse:
+        ok = sum(1 for r in results if r.status == "rehearsed")
+        return 0 if ok else 1
 
     applied = sum(1 for r in results if r.status == "applied")
     return 0 if applied else 1

@@ -41,7 +41,7 @@ class SendResult:
     link: str
     company: str
     title: str
-    status: str  # applied / partial / error / skipped
+    status: str = "unknown"  # applied / rehearsed / partial / error / skipped
     greeting: str = ""
     error: str = ""
     at: str = field(default_factory=lambda: time.strftime("%Y-%m-%d %H:%M:%S"))
@@ -167,7 +167,39 @@ def ensure_login(session: Session, timeout: float = 300.0, poll: float = 3.0) ->
     return False
 
 
-def send_one(session: Session, job: Job, text: str, dry_run: bool = False) -> SendResult:
+def _input_value(box) -> str:
+    """读输入框里现有的文字。
+
+    BOSS 的聊天框是 ``contenteditable`` 的 div（不是 textarea），所以没有 ``value``；
+    必须退到可见文本才能读到刚打进去的内容。两种形态都照顾到。
+    """
+    for getter in (
+        lambda: box.property("value"),
+        lambda: box.attr("value"),
+        lambda: box.text,
+    ):
+        try:
+            value = getter()
+        except Exception:
+            continue
+        if value:
+            return str(value)
+    return ""
+
+
+def marker_in(haystack: str, text: str) -> bool:
+    """页面上（或输入框里）是否已经出现这段招呼语。"""
+    probe = greet.preview(text)
+    return bool(probe) and probe in re.sub(r"\s+", "", haystack or "")
+
+
+def send_one(
+    session: Session,
+    job: Job,
+    text: str,
+    dry_run: bool = False,
+    rehearse: bool = False,
+) -> SendResult:
     tab = session.tab
     result = SendResult(link=job.link, company=job.company, title=job.title, greeting=text)
 
@@ -205,6 +237,18 @@ def send_one(session: Session, job: Job, text: str, dry_run: bool = False) -> Se
         if dry_run:
             result.status = "skipped"
             result.error = "dry-run"
+            return result
+
+        if rehearse:
+            # 演练：确认文字真的落进了输入框，然后清掉，一个字都不发出去。
+            landed = _input_value(box)
+            with contextlib.suppress(Exception):
+                box.clear()
+            if marker_in(landed, text):
+                result.status = "rehearsed"
+                return result
+            result.status = "error"
+            result.error = "演练：招呼语没有落进输入框（选择器可能过期）"
             return result
 
         send_button = _first(tab, SEND_BUTTON_SELECTORS, timeout=1.0)
@@ -250,32 +294,40 @@ def send_batch(
     state: State,
     dry_run: bool = False,
     log: bool = True,
+    rehearse: bool = False,
 ) -> list[SendResult]:
     results: list[SendResult] = []
     budget = cfg.daily_cap - state.sent_today()
-    if budget <= 0:
+    if budget <= 0 and not rehearse:
         print(f"今天已经发过 {state.sent_today()} 条，达到上限 {cfg.daily_cap}。明天再来。")
         return results
 
-    queue = [j for j in jobs if not state.was_sent(j.link)]
-    skipped = len(jobs) - len(queue)
-    if skipped:
-        print(f"跳过 {skipped} 个之前已经打过的岗位。")
-    queue = queue[: min(len(queue), cfg.max_per_batch, budget)]
+    # 演练不占配额、也不跳过已投岗位——拿一个已经聊过的岗位练手最安全
+    if rehearse:
+        queue = list(jobs)
+    else:
+        queue = [j for j in jobs if not state.was_sent(j.link)]
+        skipped = len(jobs) - len(queue)
+        if skipped:
+            print(f"跳过 {skipped} 个之前已经打过的岗位。")
+        queue = queue[: min(len(queue), cfg.max_per_batch, budget)]
     if not queue:
         print("没有新的可发送岗位。")
         return results
 
-    print(f"本次将发送 {len(queue)} 条（今日配额剩 {budget} 条）\n")
+    mode = "演练（不发送）" if rehearse else "发送"
+    quota_note = "演练不占今日配额" if rehearse else f"今日配额剩 {budget} 条"
+    print(f"本次将{mode} {len(queue)} 条（{quota_note}）\n")
     for index, job in enumerate(queue, 1):
         text = greet.render(cfg.template, job)
         print(f"[{index}/{len(queue)}] {job.display()}")
         print(f"    {text}")
-        result = send_one(session, job, text, dry_run=dry_run)
+        result = send_one(session, job, text, dry_run=dry_run, rehearse=rehearse)
         results.append(result)
         print(f"    → {result.status}" + (f"（{result.error}）" if result.error else ""))
 
-        if log:
+        # 演练不写日志、不占配额：它没有真的发出任何东西
+        if log and not rehearse:
             append_log(cfg.logs_dir, result.record())
         if result.status == "applied":
             state.mark_sent(job.link, {"company": job.company, "title": job.title})
@@ -286,5 +338,9 @@ def send_batch(
             time.sleep(wait)
 
     applied = sum(1 for r in results if r.status == "applied")
-    print(f"\n完成：成功 {applied} / {len(results)}")
+    if rehearse:
+        ok = sum(1 for r in results if r.status == "rehearsed")
+        print(f"\n演练完成：{ok} / {len(results)} 条能正确落进输入框（未发送任何消息）")
+    else:
+        print(f"\n完成：成功 {applied} / {len(results)}")
     return results

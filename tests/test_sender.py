@@ -1,0 +1,52 @@
+from boss_greet.sender import SendResult, _input_value, marker_in
+
+
+class FakeBox:
+    """模拟 DrissionPage 元素：contenteditable 的 div 没有 value，只有文本。"""
+
+    def __init__(self, value=None, text=""):
+        self._value = value
+        self._text = text
+
+    def property(self, name):
+        if name == "value":
+            return self._value
+        raise KeyError(name)
+
+    def attr(self, name):
+        return self._value if name == "value" else None
+
+
+# 类体里 property 被上面的方法遮蔽了，所以在类外挂上真正的 property
+FakeBox.text = property(lambda self: self._text)
+
+
+def test_send_result_has_status_default():
+    # 回归：0.1.0 里 status 没有默认值，send_one 构造时直接 TypeError
+    result = SendResult(link="x", company="c", title="t")
+    assert result.status == "unknown"
+
+
+def test_input_value_reads_contenteditable_text():
+    box = FakeBox(value=None, text="您好，看到贵司在招")
+    assert _input_value(box) == "您好，看到贵司在招"
+
+
+def test_input_value_prefers_value_for_textarea():
+    box = FakeBox(value="文本", text="")
+    assert _input_value(box) == "文本"
+
+
+def test_marker_in_ignores_whitespace():
+    text = "您好，看到贵司在招「大模型应用开发实习生」，方便聊聊吗？"
+    haystack = "您好， 看到贵司在招「大模型应用开发实习生」，方便聊聊吗？"
+    assert marker_in(haystack, text)
+
+
+def test_marker_in_rejects_unrelated_text():
+    text = "您好，看到贵司在招「大模型应用开发实习生」，方便聊聊吗？"
+    assert not marker_in("聊天记录里只有别的内容", text)
+
+
+def test_marker_in_handles_empty_haystack():
+    assert not marker_in("", "您好")
