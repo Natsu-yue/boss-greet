@@ -15,6 +15,9 @@ from .models import Job
 
 SEARCH_URL = "https://www.zhipin.com/web/geek/jobs?query={query}&city={city}"
 
+# 单次抓取最多翻几页。页数越多风控概率越高，30-50 条通常 2-3 页就够。
+MAX_PAGES = 5
+
 # 页面结构改动时最可能需要同步修改的地方：一张卡片上要取的字段。
 # 选择器按"新版优先、旧版兜底"排列——BOSS 改版时两套会同时存在一段时间。
 EXTRACT_JS = """
@@ -97,8 +100,12 @@ def _split_experience_degree(tags: str) -> tuple[str, str]:
 
 
 def fetch_keyword(session: Session, keyword: str, city_name: str, count: int = 15) -> list[Job]:
-    """抓一个关键词 × 一个城市，最多 ``count`` 条。"""
-    city_code = CITY_CODES.get(city_name)
+    """抓一个关键词 × 一个城市，最多 ``count`` 条。
+
+    ``city_name`` 既可以是中文城市名，也可以直接是 BOSS 的城市编码（纯数字）——
+    后者是为城市表里没收录的地方留的逃生口。
+    """
+    city_code = CITY_CODES.get(city_name) or (city_name if city_name.isdigit() else None)
     if not city_code:
         raise ValueError(f"没有「{city_name}」的城市编码")
 
@@ -110,10 +117,10 @@ def fetch_keyword(session: Session, keyword: str, city_name: str, count: int = 1
 
     jobs: list[Job] = []
     seen: set[str] = set()
-    idle_rounds = 0
 
-    for _ in range(12):
-        rows = tab.run_js(EXTRACT_JS) or []
+    def collect(rows: list[dict]) -> int:
+        """把本轮解析到的卡片并入 jobs，返回新增条数。"""
+        added = 0
         for row in rows:
             link = (row.get("link") or "").split("?")[0]
             if not link or link in seen:
@@ -136,23 +143,73 @@ def fetch_keyword(session: Session, keyword: str, city_name: str, count: int = 1
                     source=f"{keyword}@{city_name}",
                 )
             )
-            if len(jobs) >= count:
-                return jobs
+            added += 1
+        return added
 
-        before = len(seen)
-        tab.scroll.to_bottom()
-        time.sleep(1.2)
-        idle_rounds = idle_rounds + 1 if len(seen) == before else 0
-        if idle_rounds >= 3:
+    page = 1
+    while page <= MAX_PAGES:
+        collect(tab.run_js(EXTRACT_JS) or [])
+        if len(jobs) >= count:
             break
 
-    return jobs
+        # 同一页先滚动触发懒加载；滚完还没新东西，说明这一页到底了
+        before = len(jobs)
+        tab.scroll.to_bottom()
+        time.sleep(1.2)
+        collect(tab.run_js(EXTRACT_JS) or [])
+        if len(jobs) >= count:
+            break
+        if len(jobs) > before:
+            continue  # 懒加载还在出货，继续滚
+
+        if not _go_next_page(tab):
+            break
+        page += 1
+        time.sleep(1.5)
+
+    return jobs[:count]
 
 
 def _quote(text: str) -> str:
     from urllib.parse import quote
 
     return quote(text, safe="")
+
+
+NEXT_PAGE_SELECTORS = (
+    'xpath://a[contains(normalize-space(.), "下一页")]',
+    'css:.options-pages a:last-of-type',
+    'css:a[ka*="page-next"]',
+)
+
+
+def _first_card_link(tab) -> str:
+    return tab.run_js(
+        "const a=document.querySelector('a.job-name'); return a ? a.href : '';"
+    ) or ""
+
+
+def _go_next_page(tab) -> bool:
+    """点下一页。判断"真的翻过去了"才返回 True，避免在最后一页死循环。"""
+    before = _first_card_link(tab)
+    for selector in NEXT_PAGE_SELECTORS:
+        try:
+            element = tab.ele(selector, timeout=1.0)
+        except Exception:
+            continue
+        if not element:
+            continue
+        marker = f"{element.attr('class') or ''} {element.attr('ka') or ''}".lower()
+        if "disabled" in marker:
+            continue
+        try:
+            element.click()
+        except Exception:
+            continue
+        time.sleep(1.6)
+        if _first_card_link(tab) != before:
+            return True
+    return False
 
 
 def crawl(

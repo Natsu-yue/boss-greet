@@ -52,3 +52,8 @@ def test_config_reads_user_values(tmp_path):
     assert cfg.max_per_batch == 2
     assert cfg.delay.base == 1.5
     assert cfg.delay.jitter == 0.5
+
+def test_expand_numeric_city_code():
+    # 城市表没收录的地方可以直接传 BOSS 编码
+    assert expand("101020100") == ["101020100"]
+    assert resolve("101020100") == "101020100"

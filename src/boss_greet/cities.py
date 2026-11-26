@@ -43,13 +43,14 @@ class UnknownCity(ValueError):
 
 
 def resolve(city: str) -> str:
-    """城市名 → 编码；支持大区展开（取第一个城市）与直接传编码。"""
+    """城市名 → 编码；支持大区展开（取第一个城市）、多城市写法与直接传编码。"""
     names = expand(city)
     if not names:
         raise UnknownCity(
             f"没收录城市「{city}」。可用 `boss-greet cities` 查看，或直接传 --city-code"
         )
-    return CITY_CODES[names[0]]
+    name = names[0]
+    return name if name.isdigit() else CITY_CODES[name]
 
 
 def expand(city: str) -> list[str]:
@@ -57,6 +58,9 @@ def expand(city: str) -> list[str]:
     if not city:
         return []
     if city in CITY_CODES:
+        return [city]
+    # 逃生口：直接传 BOSS 的城市编码（纯数字），用于表里没收录的城市
+    if city.isdigit():
         return [city]
     if city in REGIONS:
         return [n for n in REGIONS[city] if n in CITY_CODES]
