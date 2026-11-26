@@ -1,4 +1,4 @@
-from boss_greet.sender import SendResult, _input_value, marker_in
+from boss_greet.sender import SendResult, _input_value, looks_delivered, marker_in
 
 
 class FakeBox:
@@ -50,3 +50,16 @@ def test_marker_in_rejects_unrelated_text():
 
 def test_marker_in_handles_empty_haystack():
     assert not marker_in("", "您好")
+
+
+def test_looks_delivered_rejects_text_still_in_input():
+    # 聊天框是 contenteditable，草稿文字会算进 body.innerText，必须靠"输入框已空"排除
+    text = "您好，看到贵司在招「AI 产品经理实习生」，方便聊聊吗？"
+    page = "马女士SenseTime招聘HR " + text
+    assert not looks_delivered(text, page, text)
+
+
+def test_looks_delivered_accepts_when_input_empty():
+    text = "您好，看到贵司在招「AI 产品经理实习生」，方便聊聊吗？"
+    page = "09:22 马女士SenseTime招聘HR [送达] " + text
+    assert looks_delivered("", page, text)

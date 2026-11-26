@@ -120,11 +120,30 @@ def _close_popups(tab) -> bool:
 
 
 def _press_enter(tab) -> None:
+    """在聊天框按回车。BOSS 的聊天框回车即发送，按钮点击不一定生效。"""
     try:
-        tab.run_cdp("Input.dispatchKeyEvent", type="keyDown", windowsVirtualKeyCode=13, key="Enter")
-        tab.run_cdp("Input.dispatchKeyEvent", type="keyUp", windowsVirtualKeyCode=13, key="Enter")
+        tab.run_cdp(
+            "Input.dispatchKeyEvent", type="keyDown", windowsVirtualKeyCode=13,
+            nativeVirtualKeyCode=13, key="Enter", code="Enter", text="\r",
+        )
+        tab.run_cdp(
+            "Input.dispatchKeyEvent", type="keyUp", windowsVirtualKeyCode=13,
+            nativeVirtualKeyCode=13, key="Enter", code="Enter",
+        )
     except Exception:
         pass
+
+
+def looks_delivered(input_text: str, page_text: str, greeting: str) -> bool:
+    """判断是否真的发出去了。
+
+    关键陷阱：聊天框是 contenteditable 的 div，**它里面的文字也算进 body.innerText**。
+    只判断"页面上有这句话"会把"还躺在输入框里的草稿"误判成发送成功。所以先确认
+    输入框已经空了，再去页面上找这句话。
+    """
+    if greet.preview(input_text or ""):
+        return False
+    return marker_in(page_text, greeting)
 
 
 def _body_text(tab) -> str:
@@ -187,6 +206,33 @@ def _input_value(box) -> str:
     return ""
 
 
+def _safe_input_value(box) -> str:
+    """读输入框内容；元素可能因为页面重渲染而失效，读不到就当作空。"""
+    try:
+        return _input_value(box)
+    except Exception:
+        return ""
+
+
+def _wait_for_chat_input(tab, timeout: float = 12.0):
+    """等聊天输入框出现。
+
+    点「立即沟通/继续沟通」后 BOSS 会把**同一个标签页**导航到 ``/web/geek/chat``，
+    聊天框在新页面上渲染。这里轮询而不是一次性查找，否则会在旧文档上查空。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for selector in CHAT_INPUT_SELECTORS:
+            try:
+                element = tab.ele(selector, timeout=0.6)
+            except Exception:
+                continue
+            if element:
+                return element
+        time.sleep(0.5)
+    return None
+
+
 def marker_in(haystack: str, text: str) -> bool:
     """页面上（或输入框里）是否已经出现这段招呼语。"""
     probe = greet.preview(text)
@@ -220,15 +266,21 @@ def send_one(
             result.status = "error"
             result.error = "没找到「立即沟通」按钮（可能已沟通过或被隐藏）"
             return result
-        time.sleep(1.5)
-        _close_popups(tab)
 
-        box = _first(tab, CHAT_INPUT_SELECTORS, timeout=5.0)
+        # 点击后 BOSS 会把当前标签页导航到 /web/geek/chat，聊天框在新页面上
+        box = _wait_for_chat_input(tab, timeout=12.0)
+        if not box:
+            _close_popups(tab)
+            box = _wait_for_chat_input(tab, timeout=3.0)
         if not box:
             result.status = "error"
-            result.error = "聊天输入框没出现"
+            result.error = "聊天输入框没出现（页面可能改版或未跳到聊天页）"
             return result
 
+        # 先点一下把焦点给输入框，否则后面的回车发不出去
+        with contextlib.suppress(Exception):
+            box.click()
+        time.sleep(0.3)
         with contextlib.suppress(Exception):
             box.clear()
         box.input(text)
@@ -251,31 +303,29 @@ def send_one(
             result.error = "演练：招呼语没有落进输入框（选择器可能过期）"
             return result
 
-        send_button = _first(tab, SEND_BUTTON_SELECTORS, timeout=1.0)
-        if send_button:
-            try:
-                send_button.click()
-            except Exception:
-                _press_enter(tab)
-        else:
-            _press_enter(tab)
-
-        time.sleep(1.2)
-        marker = greet.preview(text)
-        body = _body_text(tab)
-        if marker and marker in re.sub(r"\s+", "", body):
+        # 回车是聊天框的真实提交方式；按钮点击在部分账号上点不动（元素 disabled）
+        _press_enter(tab)
+        time.sleep(1.5)
+        if looks_delivered(_safe_input_value(box), _body_text(tab), text):
             result.status = "applied"
             return result
 
-        # 再给一次机会：有些账号的发送按钮是异步出现的
-        _press_enter(tab)
-        time.sleep(1.5)
-        body = _body_text(tab)
-        if marker and marker in re.sub(r"\s+", "", body):
-            result.status = "applied"
-        else:
-            result.status = "partial"
-            result.error = "招呼语已输入但没有出现在聊天记录里，请在浏览器里手动确认"
+        # 退路：回车无效时再试发送按钮
+        send_button = _first(tab, SEND_BUTTON_SELECTORS, timeout=1.0)
+        if send_button:
+            with contextlib.suppress(Exception):
+                send_button.click()
+            time.sleep(1.8)
+            if looks_delivered(_safe_input_value(box), _body_text(tab), text):
+                result.status = "applied"
+                return result
+
+        result.status = "partial"
+        result.error = (
+            "招呼语还在输入框里（未确认发出），请在浏览器里手动按回车确认"
+            if greet.preview(_safe_input_value(box))
+            else "页面没有出现这条消息，请在聊天记录里手动确认"
+        )
         return result
     except RiskControlError as exc:
         result.status = "error"

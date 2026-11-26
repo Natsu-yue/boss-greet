@@ -62,6 +62,7 @@ BOSS 在 2026 年改过一版列表页结构（`li.job-card-wrapper` → `li.job
 | 技能/经验/学历标签 | `.tag-list li` | crawler.py |
 | 立即沟通/继续沟通 | `a.btn-startchat` → 文本含「立即沟通」的 `a`/`button` | sender.py |
 | 聊天输入框 | `#chat-input` → `.chat-input` → `textarea.input-area`（是 `contenteditable` 的 div，**没有 `value`**） | sender.py |
+| 发送 | 回车（CDP `Input.dispatchKeyEvent`，需先 `click()` 聚焦）→ 按钮 `button.btn-send` 作退路 | sender.py |
 | 发送按钮 | `.btn-send` → `.send-message` → `.chat-op .btn-send` | sender.py |
 | 关闭弹窗 | `.dialog-container .close` 等 | sender.py |
 
