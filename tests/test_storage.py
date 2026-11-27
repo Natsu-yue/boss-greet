@@ -86,3 +86,21 @@ def test_partition_by_company_skips_same_employer(tmp_path: Path):
     fresh, skipped = partition_by_company(jobs, state)
     assert [j.link for j in fresh] == ["c"]
     assert [j.link for j in skipped] == ["a", "b"]
+
+
+def test_job_from_row_accepts_chinese_headers():
+    # 外部抓取工具普遍用中文列名，不能因为表头不同就静默读成空值
+    row = {"link": "https://x/1", "公司": "甲公司", "职位": "AI产品实习生",
+           "薪资": "200-250元/天", "城市": "上海", "学历": "本科"}
+    job = Job.from_row(row)
+    assert job.company == "甲公司"
+    assert job.title == "AI产品实习生"
+    assert job.salary == "200-250元/天"
+    assert job.city == "上海"
+    assert job.degree == "本科"
+
+
+def test_job_from_row_prefers_english_headers():
+    row = {"link": "https://x/1", "company": "英文", "公司": "中文", "title": "T"}
+    job = Job.from_row(row)
+    assert job.company == "英文"

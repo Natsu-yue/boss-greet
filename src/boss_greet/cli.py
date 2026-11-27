@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
@@ -82,6 +83,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="演练：打开聊天、输入招呼语、校验落点，然后清空——不发送任何消息",
     )
     send_cmd.add_argument("--headless", action="store_true", help="无头模式")
+
+    check_cmd = sub.add_parser(
+        "check", help="逐个打开候选链接，检查岗位是否还开着（发之前先跑一遍）")
+    check_cmd.add_argument("--only", default=None, help="只检查这些序号，如 1,3,5")
+    check_cmd.add_argument("--prune", action="store_true", help="把已关闭的岗位从候选清单里删掉")
+    check_cmd.add_argument("--headless", action="store_true", help="无头模式")
 
     return parser
 
@@ -237,6 +244,69 @@ def cmd_list(cfg: Config, args) -> int:
     return 0
 
 
+def cmd_check(cfg: Config, args) -> int:
+    from .browser import Session
+    from .sender import PAGE_STATE_CLOSED, PAGE_STATE_OPEN, job_page_state
+
+    try:
+        rows = load_shortlist(cfg.shortlist_path)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    by_index = {row_index(row): row for row in rows}
+    if args.only:
+        wanted = _parse_indices(args.only)
+        picked = [by_index[i] for i in wanted if i in by_index]
+    else:
+        picked = list(rows)
+    if not picked:
+        print("没有要检查的岗位")
+        return 1
+
+    labels = {
+        PAGE_STATE_OPEN: "可沟通",
+        PAGE_STATE_CLOSED: "已关闭",
+        "no_button": "无按钮",
+    }
+
+    checked: list[tuple[dict, str]] = []
+    with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
+        tab = session.tab
+        for row in picked:
+            job = Job.from_row(row)
+            tab.get(job.link)
+            time.sleep(2.0)
+            state = job_page_state(tab)
+            checked.append((row, state))
+            print(f"{row_index(row):3d}. {job.company} | {job.title} → {labels.get(state, state)}")
+
+    closed = [row for row, state in checked if state != PAGE_STATE_OPEN]
+    print(f"\n检查 {len(checked)} 条：可沟通 {len(checked) - len(closed)}，异常 {len(closed)}")
+
+    if args.prune and closed:
+        keep = [Job.from_row(row) for row, state in checked if state == PAGE_STATE_OPEN]
+        save_shortlist(cfg.shortlist_path, keep)
+        print(f"已从候选清单里删掉 {len(closed)} 条，剩 {len(keep)} 条")
+        print("序号已重新编排，发之前再看一眼 `boss-greet send --only ...` 的预览")
+    elif closed:
+        print("加 --prune 可以把它们从候选清单里删掉")
+
+    return 0 if not closed else 1
+
+
+def row_index(row: dict) -> int:
+    """候选清单里的序号。
+
+    历史上有两种写法：``index``（本工具 save_shortlist 写的）和 ``_index``
+    （早期脚本/外部工具写的）。两种都认，免得读到别人的清单直接 KeyError。
+    """
+    for key in ("index", "_index"):
+        if key in row:
+            return int(row[key])
+    raise KeyError("候选清单缺少 index/_index 字段")
+
+
 def _parse_indices(spec: str) -> list[int]:
     out: list[int] = []
     for part in spec.replace("，", ",").split(","):
@@ -262,7 +332,7 @@ def cmd_send(cfg: Config, args) -> int:
         print(exc)
         return 1
 
-    by_index = {int(row["index"]): Job.from_row(row) for row in rows}
+    by_index = {row_index(row): Job.from_row(row) for row in rows}
     wanted = _parse_indices(args.only)
     jobs = [by_index[i] for i in wanted if i in by_index]
     if not jobs:
@@ -315,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_crawl(cfg, args)
     if args.command == "list":
         return cmd_list(cfg, args)
+    if args.command == "check":
+        return cmd_check(cfg, args)
     if args.command == "send":
         return cmd_send(cfg, args)
     parser.print_help()

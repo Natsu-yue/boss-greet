@@ -10,6 +10,30 @@ CSV_FIELDS = [
     "experience", "degree", "tags", "source", "welfare",
 ]
 
+# 兼容外部 CSV 的中文表头（BOSS 抓取工具普遍用中文列名）。
+# 只认英文键会让"喂进来的数据静默变成空值"，比直接报错更难查。
+FIELD_ALIASES: dict[str, tuple[str, ...]] = {
+    "link": ("link", "链接", "url"),
+    "title": ("title", "职位", "岗位"),
+    "company": ("company", "公司", "公司名称"),
+    "salary": ("salary", "薪资"),
+    "city": ("city", "城市"),
+    "area": ("area", "区域"),
+    "experience": ("experience", "经验", "工作经验"),
+    "degree": ("degree", "学历"),
+    "tags": ("tags", "技能标签"),
+    "welfare": ("welfare", "福利标签", "福利"),
+    "source": ("source",),
+}
+
+
+def _pick(row: dict, field: str) -> str:
+    for key in FIELD_ALIASES.get(field, (field,)):
+        value = row.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
 
 @dataclass
 class Job:
@@ -33,19 +57,8 @@ class Job:
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Job:
-        return cls(
-            link=str(row.get("link", "") or "").strip(),
-            title=str(row.get("title", "") or "").strip(),
-            company=str(row.get("company", "") or "").strip(),
-            salary=str(row.get("salary", "") or "").strip(),
-            city=str(row.get("city", "") or "").strip(),
-            area=str(row.get("area", "") or "").strip(),
-            experience=str(row.get("experience", "") or "").strip(),
-            degree=str(row.get("degree", "") or "").strip(),
-            tags=str(row.get("tags", "") or "").strip(),
-            welfare=str(row.get("welfare", "") or "").strip(),
-            source=str(row.get("source", "") or "").strip(),
-        )
+        kwargs = {field: _pick(row, field) for field in CSV_FIELDS}
+        return cls(**kwargs)
 
     def searchable(self) -> str:
         return f"{self.title} {self.tags} {self.welfare}"

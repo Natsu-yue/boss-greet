@@ -88,3 +88,9 @@ def test_list_allow_same_company_keeps_them(tmp_path: Path):
     assert code == 0
     rows = json.loads((tmp_path / "shortlist.json").read_text(encoding="utf-8"))
     assert [r["link"] for r in rows] == ["https://x/2"]
+
+
+def test_row_index_accepts_both_keys():
+    from boss_greet.cli import row_index
+    assert row_index({"index": 3}) == 3
+    assert row_index({"_index": 4}) == 4
