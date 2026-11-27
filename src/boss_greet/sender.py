@@ -27,6 +27,48 @@ START_CHAT_SELECTORS = ("css:a.btn-startchat", "css:.btn-startchat")
 
 START_CHAT_TEXTS = ("立即沟通", "继续沟通", "投递简历")
 
+# 岗位下线的几种说法。BOSS 不同入口文案不一致，都收进来。
+CLOSED_MARKERS = (
+    "职位已关闭",
+    "该职位已关闭",
+    "职位已下线",
+    "该职位已下线",
+    "职位不存在",
+    "已停止招聘",
+    "该职位已停止招聘",
+)
+
+PAGE_STATE_OPEN = "open"
+PAGE_STATE_CLOSED = "closed"
+PAGE_STATE_NO_BUTTON = "no_button"
+
+
+def classify_job_page(button_count: int, page_text: str) -> str:
+    """判断岗位页当前能不能沟通。
+
+    不能只用文案：BOSS 详情页下方常带「相似职位」推荐卡片，里面可能有已关闭的岗位，
+    整页文本匹配会把正常岗位误判成关闭。所以先看有没有沟通按钮——有按钮就是能沟通；
+    没按钮才去看文案，区分「已关闭」与「页面异常/未加载」。
+    """
+    if button_count > 0:
+        return PAGE_STATE_OPEN
+    text = page_text or ""
+    if any(marker in text for marker in CLOSED_MARKERS):
+        return PAGE_STATE_CLOSED
+    return PAGE_STATE_NO_BUTTON
+
+
+def job_page_state(tab) -> str:
+    try:
+        count = int(tab.run_js("return document.querySelectorAll('a.btn-startchat').length") or 0)
+    except Exception:
+        count = 0
+    try:
+        text = tab.run_js("return document.body.innerText") or ""
+    except Exception:
+        text = ""
+    return classify_job_page(count, text)
+
 SEND_BUTTON_SELECTORS = ("css:.btn-send", "css:.send-message", "css:.chat-op .btn-send")
 
 CLOSE_SELECTORS = (
@@ -295,6 +337,17 @@ def send_one(
         time.sleep(2.0)
         _check_risk(tab.url, _body_text(tab))
         _close_popups(tab)
+
+        # 点之前先判断岗位还开不开：已关闭的岗位没有沟通按钮，硬点只会白等十几秒
+        page_state = job_page_state(tab)
+        if page_state == PAGE_STATE_CLOSED:
+            result.status = "closed"
+            result.error = "职位已关闭，跳过"
+            return result
+        if page_state == PAGE_STATE_NO_BUTTON:
+            result.status = "unavailable"
+            result.error = "页面上没有沟通按钮（可能未登录、被限制或页面未加载完）"
+            return result
 
         clicked = _click_start_chat(tab)
         if not clicked:

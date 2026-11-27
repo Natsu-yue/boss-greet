@@ -1,4 +1,13 @@
-from boss_greet.sender import SendResult, _input_value, looks_delivered, marker_in
+from boss_greet.sender import (
+    PAGE_STATE_CLOSED,
+    PAGE_STATE_NO_BUTTON,
+    PAGE_STATE_OPEN,
+    SendResult,
+    _input_value,
+    classify_job_page,
+    looks_delivered,
+    marker_in,
+)
 
 
 class FakeBox:
@@ -63,3 +72,19 @@ def test_looks_delivered_accepts_when_input_empty():
     text = "您好，看到贵司在招「AI 产品经理实习生」，方便聊聊吗？"
     page = "09:22 马女士SenseTime招聘HR [送达] " + text
     assert looks_delivered("", page, text)
+
+
+def test_classify_open_when_button_exists_even_if_text_mentions_closed():
+    # 详情页底部的「相似职位」可能带已关闭岗位，不能因此把正常岗位判掉
+    page = "AI产品实习生 立即沟通 ... 相似职位：某岗位 职位已关闭"
+    assert classify_job_page(1, page) == PAGE_STATE_OPEN
+
+
+def test_classify_closed_when_no_button_and_closed_marker():
+    assert classify_job_page(0, "职位已关闭 中数智模") == PAGE_STATE_CLOSED
+    assert classify_job_page(0, "该职位已下线") == PAGE_STATE_CLOSED
+
+
+def test_classify_no_button_when_text_has_no_marker():
+    assert classify_job_page(0, "正常岗位描述，没有按钮") == PAGE_STATE_NO_BUTTON
+    assert classify_job_page(0, "") == PAGE_STATE_NO_BUTTON
