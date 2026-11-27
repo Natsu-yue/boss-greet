@@ -61,11 +61,11 @@ def load_shortlist(path: Path) -> list[dict]:
 
 
 class State:
-    """已发送过的岗位 + 当日计数。"""
+    """已发送过的岗位、失败次数、已确认关闭的岗位、当日计数。"""
 
     def __init__(self, path: Path):
         self.path = path
-        self.data: dict = {"sent": {}, "daily": {}}
+        self.data: dict = {"sent": {}, "daily": {}, "attempts": {}, "closed": {}}
         self.load()
 
     def load(self) -> None:
@@ -73,9 +73,9 @@ class State:
             try:
                 self.data = json.loads(self.path.read_text(encoding="utf-8"))
             except Exception:
-                self.data = {"sent": {}, "daily": {}}
-        self.data.setdefault("sent", {})
-        self.data.setdefault("daily", {})
+                self.data = {"sent": {}, "daily": {}, "attempts": {}, "closed": {}}
+        for key in ("sent", "daily", "attempts", "closed"):
+            self.data.setdefault(key, {})
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +95,31 @@ class State:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         self.data["sent"][link] = {"at": stamp, **(note or {})}
         self.data["daily"][self.today()] = self.sent_today() + 1
+        self.save()
+
+    # ---- 失败与关闭 ----
+    def failure_count(self, link: str) -> int:
+        record = self.data["attempts"].get(link) or {}
+        return int(record.get("count", 0))
+
+    def mark_failed(self, link: str, reason: str) -> None:
+        """记一次失败。同一岗位反复重试既浪费时间，也更容易触发风控。"""
+        record = dict(self.data["attempts"].get(link) or {})
+        record["count"] = int(record.get("count", 0)) + 1
+        record["last_error"] = reason
+        record["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.data["attempts"][link] = record
+        self.save()
+
+    def is_closed(self, link: str) -> bool:
+        return link in self.data["closed"]
+
+    def mark_closed(self, link: str, note: dict | None = None) -> None:
+        """岗位已关闭是硬状态：以后不再尝试，除非手动清掉 state 里的记录。"""
+        self.data["closed"][link] = {
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            **(note or {}),
+        }
         self.save()
 
 

@@ -1,3 +1,4 @@
+from boss_greet.models import Job
 from boss_greet.sender import (
     PAGE_STATE_CLOSED,
     PAGE_STATE_NO_BUTTON,
@@ -88,3 +89,35 @@ def test_classify_closed_when_no_button_and_closed_marker():
 def test_classify_no_button_when_text_has_no_marker():
     assert classify_job_page(0, "正常岗位描述，没有按钮") == PAGE_STATE_NO_BUTTON
     assert classify_job_page(0, "") == PAGE_STATE_NO_BUTTON
+
+
+def test_skip_reason_closed_job(tmp_path):
+    from boss_greet.config import Config
+    from boss_greet.sender import skip_reason
+    from boss_greet.storage import State
+
+    state = State(tmp_path / "state.json")
+    state.mark_closed("x", {"company": "X"})
+    cfg = Config()
+    assert skip_reason(Job(link="x", title="t"), state, cfg) == "岗位已关闭"
+
+
+def test_skip_reason_respects_max_attempts(tmp_path):
+    from boss_greet.config import Config
+    from boss_greet.sender import skip_reason
+    from boss_greet.storage import State
+
+    state = State(tmp_path / "state.json")
+    state.mark_failed("y", "no_chat")
+    cfg = Config(max_attempts=1)
+    assert skip_reason(Job(link="y", title="t"), state, cfg) == "已失败 1 次"
+    assert skip_reason(Job(link="y", title="t"), state, cfg, retry_failed=True) == ""
+
+
+def test_skip_reason_allows_fresh_job(tmp_path):
+    from boss_greet.config import Config
+    from boss_greet.sender import skip_reason
+    from boss_greet.storage import State
+
+    state = State(tmp_path / "state.json")
+    assert skip_reason(Job(link="z", title="t"), state, Config()) == ""

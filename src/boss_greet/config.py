@@ -56,6 +56,7 @@ class Config:
     browser_port: int = 9222
     daily_cap: int = 20
     max_per_batch: int = 10
+    max_attempts: int = 2
     headless: bool = False
     delay: DelayPolicy = field(default_factory=DelayPolicy)
     # 过滤默认值
@@ -127,7 +128,7 @@ class Config:
 
         if tpl := raw.get("template"):
             self.template = tpl
-        for key in ("browser_port", "daily_cap", "max_per_batch", "headless"):
+        for key in ("browser_port", "daily_cap", "max_per_batch", "max_attempts", "headless"):
             if key in raw:
                 setattr(self, key, raw[key])
         if deg := raw.get("degree"):
@@ -162,6 +163,9 @@ headless = false
 daily_cap = 20
 # 单次 send 最多发多少条
 max_per_batch = 10
+
+# 同一个岗位最多试几次：失败两次就不再碰，避免对同一个 HR 反复触发
+max_attempts = 2
 
 # 你本人的学历，用于过滤「要求硕士」的岗位：大专 / 本科 / 硕士 / 博士
 degree = "本科"

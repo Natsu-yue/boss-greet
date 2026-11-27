@@ -104,3 +104,21 @@ def test_job_from_row_prefers_english_headers():
     row = {"link": "https://x/1", "company": "英文", "公司": "中文", "title": "T"}
     job = Job.from_row(row)
     assert job.company == "英文"
+
+
+def test_state_tracks_failures_and_closed(tmp_path: Path):
+    state = State(tmp_path / "state.json")
+    assert state.failure_count("a") == 0
+
+    state.mark_failed("a", "聊天输入框没出现")
+    state.mark_failed("a", "聊天输入框没出现")
+    assert state.failure_count("a") == 2
+
+    state.mark_closed("b", {"company": "乙公司"})
+    assert state.is_closed("b")
+    assert not state.is_closed("a")
+
+    reloaded = State(tmp_path / "state.json")
+    assert reloaded.failure_count("a") == 2
+    assert reloaded.is_closed("b")
+    assert reloaded.data["attempts"]["a"]["last_error"] == "聊天输入框没出现"

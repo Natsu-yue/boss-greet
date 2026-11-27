@@ -83,6 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="演练：打开聊天、输入招呼语、校验落点，然后清空——不发送任何消息",
     )
     send_cmd.add_argument("--headless", action="store_true", help="无头模式")
+    send_cmd.add_argument(
+        "--retry-failed", action="store_true",
+        help="允许重试失败过的岗位（已确认关闭的仍然跳过）",
+    )
 
     check_cmd = sub.add_parser(
         "check", help="逐个打开候选链接，检查岗位是否还开着（发之前先跑一遍）")
@@ -358,7 +362,10 @@ def cmd_send(cfg: Config, args) -> int:
 
     state = State(cfg.state_path)
     with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
-        results = send_batch(session, jobs, cfg, state, dry_run=False, rehearse=args.rehearse)
+        results = send_batch(
+            session, jobs, cfg, state,
+            dry_run=False, rehearse=args.rehearse, retry_failed=args.retry_failed,
+        )
 
     if args.rehearse:
         ok = sum(1 for r in results if r.status == "rehearsed")

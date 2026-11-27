@@ -432,6 +432,21 @@ def send_one(
         return result
 
 
+def skip_reason(job: Job, state: State, cfg: Config, retry_failed: bool = False) -> str:
+    """这个岗位该不该跳过。返回空串表示可以发。
+
+    两条硬规则：
+    - 已确认关闭的岗位永远跳过（页面都没有沟通按钮，重试只是浪费配额）；
+    - 失败次数达到 ``max_attempts`` 就停手，别对同一个 HR 反复触发。
+    """
+    if state.is_closed(job.link):
+        return "岗位已关闭"
+    tries = state.failure_count(job.link)
+    if not retry_failed and tries >= cfg.max_attempts:
+        return f"已失败 {tries} 次"
+    return ""
+
+
 def send_batch(
     session: Session,
     jobs: list[Job],
@@ -440,6 +455,7 @@ def send_batch(
     dry_run: bool = False,
     log: bool = True,
     rehearse: bool = False,
+    retry_failed: bool = False,
 ) -> list[SendResult]:
     results: list[SendResult] = []
     budget = cfg.daily_cap - state.sent_today()
@@ -455,6 +471,20 @@ def send_batch(
         skipped = len(jobs) - len(queue)
         if skipped:
             print(f"跳过 {skipped} 个之前已经打过的岗位。")
+
+        blocked = [(j, skip_reason(j, state, cfg, retry_failed)) for j in queue]
+        blocked = [(j, reason) for j, reason in blocked if reason]
+        if blocked:
+            print(f"跳过 {len(blocked)} 个不可发/不值得再试的岗位：")
+            for job, reason in blocked[:8]:
+                print(f"   · {job.company} | {job.title} —— {reason}")
+            if len(blocked) > 8:
+                print(f"   · …另有 {len(blocked) - 8} 个")
+            drop = {job.link for job, _ in blocked}
+            queue = [j for j in queue if j.link not in drop]
+            if retry_failed:
+                print("（--retry-failed 已开启：失败次数不再拦截，已关闭的仍然跳过）")
+
         queue = queue[: min(len(queue), cfg.max_per_batch, budget)]
     if not queue:
         print("没有新的可发送岗位。")
@@ -474,8 +504,14 @@ def send_batch(
         # 演练不写日志、不占配额：它没有真的发出任何东西
         if log and not rehearse:
             append_log(cfg.logs_dir, result.record())
-        if result.status == "applied":
+        if rehearse:
+            pass
+        elif result.status == "applied":
             state.mark_sent(job.link, {"company": job.company, "title": job.title})
+        elif result.status == "closed":
+            state.mark_closed(job.link, {"company": job.company, "title": job.title})
+        elif result.status in ("error", "partial", "unavailable"):
+            state.mark_failed(job.link, result.error or result.status)
 
         if index < len(queue):
             wait = cfg.delay.between_jobs()
