@@ -76,6 +76,8 @@ boss-greet send --only 1,2,3          # 只打印，不碰浏览器
 | `boss-greet send --only 1,3,5 --rehearse` | 演练：打字但不发送，用于验证选择器 |
 | `boss-greet send --only 1,3,5 --retry-failed` | 允许重试失败过的岗位（已关闭的仍然跳过） |
 | `boss-greet check [--only 1,3,5] [--prune]` | 逐个校验候选链接是否还开着；`--prune` 剔除失效岗位 |
+| `boss-greet scan [--only 1,3,5] [--limit N]` | 逐个读 JD 正文，标注学历/专业/经验/证书门槛 |
+| `boss-greet send --only 1,3,5 --skip-mismatch` | 跳过 scan 判定为门槛不符的岗位 |
 | `boss-greet status` | 今日配额与最近发送记录 |
 
 ### 先演练，再发送
@@ -131,6 +133,11 @@ boss-greet send --only 1 --rehearse
 7. **死岗不硬发**：点之前先看岗位有没有沟通按钮，已关闭的直接跳过并记进 `state.json`；
    同一岗位失败 `max_attempts`（默认 2）次后不再重试。
 8. **发之前可预检**：`boss-greet check --prune` 会逐个打开候选链接，把失效的删掉。
+9. **JD 门槛只标记不拦截**：`boss-greet scan` 读 JD 正文，标出学历/专业/经验/证书门槛；
+   默认保留全部岗位，需要过滤时显式加 `send --skip-mismatch`。
+
+**为什么 JD 门槛默认不自动拦**：JD 文案千奇百怪，"计算机相关专业"和"仅限计算机专业"字面
+只差几个字，规则判断一定会有误杀。所以默认把判断结果摆给你看，拦截权留给你。
 
 即便如此，**你仍然应该只发你愿意亲自跟进的那几个岗位**。批量撒网既浪费 HR 时间，也更容易被封。
 

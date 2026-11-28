@@ -85,6 +85,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     send_cmd.add_argument("--headless", action="store_true", help="无头模式")
     send_cmd.add_argument(
+        "--skip-mismatch", action="store_true",
+        help="跳过 scan 判定为门槛不符（学历/专业）的岗位",
+    )
+    send_cmd.add_argument(
         "--retry-failed", action="store_true",
         help="允许重试失败过的岗位（已确认关闭的仍然跳过）",
     )
@@ -401,12 +405,28 @@ def cmd_send(cfg: Config, args) -> int:
         print(exc)
         return 1
 
-    by_index = {row_index(row): Job.from_row(row) for row in rows}
+    by_index = {row_index(row): row for row in rows}
     wanted = _parse_indices(args.only)
-    jobs = [by_index[i] for i in wanted if i in by_index]
-    if not jobs:
+    picked = [by_index[i] for i in wanted if i in by_index]
+    if not picked:
         print("没选中任何岗位，检查 --only 的序号")
         return 1
+
+    if args.skip_mismatch:
+        blocked = [row for row in picked if row.get("jd_verdict") == "mismatch"]
+        if blocked:
+            print(f"跳过 {len(blocked)} 个 JD 门槛不符的岗位（scan 的结论）：")
+            for row in blocked[:8]:
+                print(f"   · {row.get('company') or ''} | {row.get('title') or ''}"
+                      f" —— {row.get('jd_reason') or row.get('jd_verdict')}")
+            picked = [row for row in picked if row.get("jd_verdict") != "mismatch"]
+        if not picked:
+            print("没有符合条件的岗位了")
+            return 1
+        if not any(row.get("jd_verdict") for row in picked):
+            print("提示：这条清单没有 JD 结论，先跑 `boss-greet scan` 才有过滤依据")
+
+    jobs = [Job.from_row(row) for row in picked]
 
     if args.max:
         cfg.max_per_batch = args.max
@@ -414,8 +434,14 @@ def cmd_send(cfg: Config, args) -> int:
     from . import greeting as greet
 
     print(f"选中 {len(jobs)} 个岗位：\n")
-    for job in jobs:
-        print(f"  {job.display()}")
+    for row, job in zip(picked, jobs, strict=True):
+        verdict = row.get("jd_verdict")
+        tag = ""
+        if verdict == "warn":
+            tag = f"  ⚠ {row.get('jd_reason') or ''}"
+        elif verdict == "mismatch":
+            tag = f"  ✗ {row.get('jd_reason') or ''}"
+        print(f"  {job.display()}{tag}")
         print(f"    {greet.render(cfg.template, job)}\n")
 
     if args.dry_run or (not args.yes and not args.rehearse):
