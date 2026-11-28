@@ -90,7 +90,7 @@ def test_evaluate_warn_for_experience_and_cert():
 
 def test_evaluate_strict_related_flag():
     profile = CandidateProfile(accept_related=False)
-    verdict, reasons = evaluate(parse_requirements(JD_PRODUCT), profile)
+    verdict, _ = evaluate(parse_requirements(JD_PRODUCT), profile)
     assert verdict == "mismatch"
 
 
