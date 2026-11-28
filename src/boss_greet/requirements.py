@@ -1,0 +1,194 @@
+"""从 JD 正文里抽硬性门槛：学历、专业、经验、证书。
+
+为什么需要：列表页卡片只有「经验/学历」两个标签，而真正的门槛常常写在 JD 正文里——
+"仅限 985/211"、"计算机相关专业"、"3 年以上"、"需持 CPA"。只看卡片会误判。
+
+设计原则：
+- **只做可解释的抽取**，不上模型。抽不到就明确返回"未提及"，而不是猜一个。
+- **区分硬门槛与软偏好**：`优先/加分/熟悉` 不算门槛；`仅限/必须/要求` 才算。
+- 判断结果分三档：ok / warn / mismatch，默认只标记不拦截。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+DEGREE_LEVELS = {
+    "不限": 0,
+    "学历不限": 0,
+    "大专": 2,
+    "本科": 3,
+    "硕士": 4,
+    "研究生": 4,
+    "博士": 5,
+}
+
+# 「本科及以上」「统招本科」这类表达里的学历词
+DEGREE_PATTERN = re.compile(
+    r"(学历不限|不限学历|大专及以上|大专以上|统招本科|全日制本科|本科及以上|本科以上|"
+    r"硕士及以上|硕士以上|研究生及以上|博士)"
+)
+
+# 硬性语气词：出现在学历词附近时，视为硬门槛
+HARD_WORDS = ("仅限", "只限", "只招", "必须", "要求", "须", "限")
+
+MAJOR_UNRESTRICTED = ("专业不限", "不限专业", "专业不作限制")
+MAJOR_RELATED = (
+    "计算机", "软件工程", "人工智能", "电子信息", "通信", "自动化", "数学", "统计",
+    "数据科学", "信息安全", "网络工程", "智能科学",
+)
+MAJOR_SCIENCE = ("理工科", "工科", "理科", "理工类")
+MAJOR_SPECIFIC = (
+    "会计", "财务", "审计", "医学", "临床", "药学", "法学", "法律", "市场营销",
+    "人力资源", "汉语言", "新闻传播", "金融学", "经济学",
+)
+
+EXP_PATTERN = re.compile(r"(\d+)\s*[-~到至]\s*(\d+)\s*年|(\d+)\s*年以上|(\d+)\s*年经验")
+FRESH_WORDS = ("应届", "在校", "实习", "无经验", "经验不限")
+
+CERT_PATTERN = re.compile(r"(CPA|CFA|ACCA|司法考试|法律职业资格|教师资格证?|执业医师|PMP|软考)")
+
+
+@dataclass
+class CandidateProfile:
+    """求职者画像。默认按"人工智能本科、应届、宽口径"来判。"""
+
+    degree: str = "本科"
+    major_keywords: tuple[str, ...] = ("人工智能", "计算机", "软件", "电子信息", "自动化", "数据")
+    years: float = 0.0
+    accept_science: bool = True       # 接受「理工科」这种宽泛要求
+    accept_related: bool = True       # 接受「计算机相关专业」
+
+
+@dataclass
+class RequirementReport:
+    degree: str = "未提及"
+    degree_hard: bool = False
+    major_kind: str = "未提及"        # 未提及 / 不限 / 计算机相关 / 理工科 / 特定专业
+    majors: list[str] = field(default_factory=list)
+    min_years: float = 0.0
+    fresh_friendly: bool = False
+    certificates: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        parts = []
+        if self.degree != "未提及":
+            parts.append(f"学历{self.degree}{'（硬性）' if self.degree_hard else ''}")
+        if self.major_kind != "未提及":
+            extra = f"：{'、'.join(self.majors[:3])}" if self.majors else ""
+            parts.append(f"专业{self.major_kind}{extra}")
+        if self.min_years > 0:
+            parts.append(f"经验{self.min_years:g}年以上")
+        if self.fresh_friendly:
+            parts.append("接受应届")
+        if self.certificates:
+            parts.append("证书：" + "、".join(self.certificates))
+        return "；".join(parts) or "JD 未提取到明确门槛"
+
+
+def _degree_level(name: str) -> int:
+    for key, level in DEGREE_LEVELS.items():
+        if key in name:
+            return level
+    return 0
+
+
+def parse_requirements(jd_text: str) -> RequirementReport:
+    text = (jd_text or "").replace("\u3000", " ")
+    report = RequirementReport()
+    if not text.strip():
+        return report
+
+    # ---- 学历 ----
+    match = DEGREE_PATTERN.search(text)
+    if match:
+        raw = match.group(1)
+        if "不限" in raw:
+            report.degree = "不限"
+        else:
+            for key in ("博士", "研究生", "硕士", "本科", "大专"):
+                if key in raw:
+                    report.degree = key
+                    break
+        window = text[max(0, match.start() - 6): match.end() + 6]
+        report.degree_hard = any(word in window for word in HARD_WORDS)
+
+    # ---- 专业 ----
+    if any(word in text for word in MAJOR_UNRESTRICTED):
+        report.major_kind = "不限"
+    else:
+        related = [word for word in MAJOR_RELATED if word in text]
+        specific = [word for word in MAJOR_SPECIFIC if word in text]
+        if specific and not related:
+            report.major_kind = "特定专业"
+            report.majors = specific
+        elif related:
+            report.major_kind = "计算机相关"
+            report.majors = related
+        elif any(word in text for word in MAJOR_SCIENCE):
+            report.major_kind = "理工科"
+            report.majors = [w for w in MAJOR_SCIENCE if w in text]
+
+    # ---- 经验 ----
+    years = 0.0
+    for m in EXP_PATTERN.finditer(text):
+        if m.group(3):
+            years = max(years, float(m.group(3)))
+        elif m.group(4):
+            years = max(years, float(m.group(4)))
+        elif m.group(1):
+            years = max(years, float(m.group(1)))
+    report.min_years = years
+    report.fresh_friendly = any(word in text for word in FRESH_WORDS)
+
+    # ---- 证书 ----
+    report.certificates = sorted({m.group(1) for m in CERT_PATTERN.finditer(text)})
+
+    return report
+
+
+def evaluate(report: RequirementReport, profile: CandidateProfile) -> tuple[str, list[str]]:
+    """返回 (verdict, reasons)。verdict: ok / warn / mismatch。
+
+    只有**学历不够**和**专业明确不符**算 mismatch；经验年限、未写明的偏好算 warn。
+    这个取舍是有意的：JD 里的"X 年经验"经常可谈，学历和专业则多是硬卡。
+    """
+    reasons: list[str] = []
+    verdict = "ok"
+
+    if report.degree not in ("未提及", "不限"):
+        need = _degree_level(report.degree)
+        have = _degree_level(profile.degree)
+        if need > have:
+            verdict = "mismatch"
+            reasons.append(f"要求{report.degree}，你是{profile.degree}")
+
+    if report.major_kind == "特定专业":
+        hit = [m for m in report.majors if any(k in m for k in profile.major_keywords)]
+        if not hit:
+            verdict = "mismatch"
+            reasons.append(f"限定专业（{'、'.join(report.majors[:3])}），与你的专业不符")
+    elif report.major_kind == "计算机相关":
+        if not profile.accept_related:
+            verdict = "mismatch"
+            reasons.append("要求计算机相关专业（你设为严格匹配）")
+    elif report.major_kind == "理工科":
+        if not profile.accept_science:
+            verdict = "mismatch"
+            reasons.append("要求理工科背景（你设为严格匹配）")
+
+    if report.min_years > profile.years:
+        if verdict == "ok":
+            verdict = "warn"
+        reasons.append(f"要求 {report.min_years:g} 年经验，你是应届")
+
+    if report.certificates:
+        if verdict == "ok":
+            verdict = "warn"
+        reasons.append("要求证书：" + "、".join(report.certificates))
+
+    if report.degree_hard and report.degree not in ("未提及", "不限"):
+        reasons.append("学历为硬性要求")
+
+    return verdict, reasons
