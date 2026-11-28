@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -93,6 +94,13 @@ def build_parser() -> argparse.ArgumentParser:
     check_cmd.add_argument("--only", default=None, help="只检查这些序号，如 1,3,5")
     check_cmd.add_argument("--prune", action="store_true", help="把已关闭的岗位从候选清单里删掉")
     check_cmd.add_argument("--headless", action="store_true", help="无头模式")
+
+    scan_cmd = sub.add_parser(
+        "scan", help="逐个读 JD 正文，标注学历/专业/经验/证书门槛")
+    scan_cmd.add_argument("--only", default=None, help="只扫描这些序号，如 1,3,5")
+    scan_cmd.add_argument("--limit", type=int, default=0, help="最多扫多少条（0 = 全部）")
+    scan_cmd.add_argument("--no-write", action="store_true", help="不把结果写回候选清单")
+    scan_cmd.add_argument("--headless", action="store_true", help="无头模式")
 
     return parser
 
@@ -299,6 +307,63 @@ def cmd_check(cfg: Config, args) -> int:
     return 0 if not closed else 1
 
 
+def cmd_scan(cfg: Config, args) -> int:
+    """读 JD 正文，标注每个岗位的门槛与匹配结论。"""
+    from .browser import Session
+    from .crawler import fetch_jd_text
+    from .requirements import CandidateProfile, evaluate, parse_requirements
+
+    try:
+        rows = load_shortlist(cfg.shortlist_path)
+    except FileNotFoundError as exc:
+        print(exc)
+        return 1
+
+    by_index = {row_index(row): row for row in rows}
+    if args.only:
+        wanted = _parse_indices(args.only)
+        picked = [by_index[i] for i in wanted if i in by_index]
+    else:
+        picked = list(rows)
+    if args.limit:
+        picked = picked[: args.limit]
+    if not picked:
+        print("没有要扫描的岗位")
+        return 1
+
+    profile = CandidateProfile(degree=cfg.degree)
+    summary = {"ok": 0, "warn": 0, "mismatch": 0}
+
+    with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
+        for row in picked:
+            job = Job.from_row(row)
+            jd = fetch_jd_text(session, job.link)
+            report = parse_requirements(jd)
+            verdict, reasons = evaluate(report, profile)
+            summary[verdict] = summary.get(verdict, 0) + 1
+
+            row["jd_verdict"] = verdict
+            row["jd_reason"] = "；".join(reasons)
+            row["jd_summary"] = report.summary()
+
+            print(f"{row_index(row):3d}. {job.company} | {job.title}")
+            print(f"     JD: {report.summary()}")
+            if reasons:
+                print(f"     → {verdict}：{'；'.join(reasons)}")
+            else:
+                print("     → ok")
+
+    print(f"\n扫描 {len(picked)} 条：ok {summary.get('ok', 0)}、"
+          f"warn {summary.get('warn', 0)}、mismatch {summary.get('mismatch', 0)}")
+
+    if not args.no_write:
+        cfg.shortlist_path.write_text(
+            json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"结果已写回 {cfg.shortlist_path}（send --skip-mismatch 会用到）")
+
+    return 0
+
+
 def row_index(row: dict) -> int:
     """候选清单里的序号。
 
@@ -392,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_crawl(cfg, args)
     if args.command == "list":
         return cmd_list(cfg, args)
+    if args.command == "scan":
+        return cmd_scan(cfg, args)
     if args.command == "check":
         return cmd_check(cfg, args)
     if args.command == "send":

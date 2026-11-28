@@ -186,7 +186,4 @@ def evaluate(report: RequirementReport, profile: CandidateProfile) -> tuple[str,
         verdict = "warn" if verdict == "ok" else verdict
         reasons.append("要求证书：" + "、".join(report.certificates))
 
-    if report.degree_hard and report.degree not in ("未提及", "不限"):
-        reasons.append("学历为硬性要求")
-
     return verdict, reasons

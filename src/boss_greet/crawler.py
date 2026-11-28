@@ -99,6 +99,33 @@ def _split_experience_degree(tags: str) -> tuple[str, str]:
     return experience, degree
 
 
+JD_TEXT_JS = """
+const el = document.querySelector('.job-sec-text, .job-detail-section .job-sec-text');
+if (el && el.innerText.trim()) return el.innerText;
+const sec = document.querySelector('.job-detail-section');
+if (sec && sec.innerText.trim()) return sec.innerText;
+const body = document.body.innerText || '';
+const i = body.indexOf('职位描述');
+return i >= 0 ? body.slice(i, i + 3000) : body.slice(0, 3000);
+"""
+
+
+def fetch_jd_text(session: Session, link: str, settle: float = 1.8) -> str:
+    """打开岗位详情页，取 JD 正文。
+
+    选择器按「最精确 → 最宽泛」兜底：``.job-sec-text`` 是正文容器，取不到就退到整块
+    详情区，再取不到就从整页文字里截「职位描述」之后的一段。
+    """
+    tab = session.tab
+    tab.get(link)
+    time.sleep(settle)
+    try:
+        text = tab.run_js(JD_TEXT_JS) or ""
+    except Exception:
+        text = ""
+    return str(text).strip()
+
+
 def fetch_keyword(session: Session, keyword: str, city_name: str, count: int = 15) -> list[Job]:
     """抓一个关键词 × 一个城市，最多 ``count`` 条。
 
