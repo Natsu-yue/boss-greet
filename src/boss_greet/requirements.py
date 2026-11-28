@@ -173,10 +173,9 @@ def evaluate(report: RequirementReport, profile: CandidateProfile) -> tuple[str,
         if not profile.accept_related:
             verdict = "mismatch"
             reasons.append("要求计算机相关专业（你设为严格匹配）")
-    elif report.major_kind == "理工科":
-        if not profile.accept_science:
-            verdict = "mismatch"
-            reasons.append("要求理工科背景（你设为严格匹配）")
+    elif report.major_kind == "理工科" and not profile.accept_science:
+        verdict = "mismatch"
+        reasons.append("要求理工科背景（你设为严格匹配）")
 
     if report.min_years > profile.years:
         if verdict == "ok":
