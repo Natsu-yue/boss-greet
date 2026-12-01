@@ -1,5 +1,6 @@
 from boss_greet.requirements import (
     CandidateProfile,
+    analyze,
     evaluate,
     parse_requirements,
 )
@@ -99,3 +100,22 @@ def test_empty_jd_is_neutral():
     assert report.summary() == "JD 未提取到明确门槛"
     verdict, _ = evaluate(report, CandidateProfile())
     assert verdict == "ok"
+
+
+def test_analyze_empty_jd_is_unknown():
+    verdict, reasons, summary = analyze("", CandidateProfile())
+    assert verdict == "unknown"
+    assert "未取到" in reasons[0]
+    assert summary == "JD 不可读"
+
+
+def test_analyze_short_jd_is_unknown():
+    verdict, _, _ = analyze("本科", CandidateProfile())
+    assert verdict == "unknown"
+
+
+def test_analyze_normal_jd_passes():
+    verdict, reasons, summary = analyze(JD_PRODUCT, CandidateProfile())
+    assert verdict == "ok"
+    assert reasons == []
+    assert "本科" in summary

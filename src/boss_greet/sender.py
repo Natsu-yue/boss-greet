@@ -432,6 +432,17 @@ def send_one(
         return result
 
 
+def split_by_cap(jobs: list[Job], cap: int) -> tuple[list[Job], list[Job]]:
+    """按单次上限切分。返回 (本次要发, 被截断留下次)。
+
+    单独抽成函数是为了显式暴露"被截断"这件事——之前直接切片，日志里只显示
+    「成功 10 / 10」，用户根本看不出自己选了 13 个、只发了 10 个。
+    """
+    if cap <= 0:
+        return [], list(jobs)
+    return jobs[:cap], jobs[cap:]
+
+
 def skip_reason(job: Job, state: State, cfg: Config, retry_failed: bool = False) -> str:
     """这个岗位该不该跳过。返回空串表示可以发。
 
@@ -485,7 +496,11 @@ def send_batch(
             if retry_failed:
                 print("（--retry-failed 已开启：失败次数不再拦截，已关闭的仍然跳过）")
 
-        queue = queue[: min(len(queue), cfg.max_per_batch, budget)]
+        cap = min(cfg.max_per_batch, budget)
+        queue, overflow = split_by_cap(queue, cap)
+        if overflow:
+            print(f"注意：选中 {len(queue) + len(overflow)} 个，单次上限 {cap} 个，"
+                  f"本次只发前 {cap} 个；剩下 {len(overflow)} 个留到下一批")
     if not queue:
         print("没有新的可发送岗位。")
         return results

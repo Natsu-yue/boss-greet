@@ -121,3 +121,50 @@ def test_skip_reason_allows_fresh_job(tmp_path):
 
     state = State(tmp_path / "state.json")
     assert skip_reason(Job(link="z", title="t"), state, Config()) == ""
+
+
+def test_split_by_cap_reports_overflow():
+    from boss_greet.sender import split_by_cap
+
+    jobs = [Job(link=str(i), title="t") for i in range(13)]
+    send, rest = split_by_cap(jobs, 10)
+    assert len(send) == 10
+    assert len(rest) == 3
+
+
+def test_split_by_cap_no_overflow():
+    from boss_greet.sender import split_by_cap
+
+    jobs = [Job(link=str(i), title="t") for i in range(3)]
+    send, rest = split_by_cap(jobs, 10)
+    assert len(send) == 3
+    assert rest == []
+
+
+def test_send_batch_announces_cap_truncation(tmp_path, monkeypatch, capsys):
+    """选了 5 个、上限 2 个时，必须明确说只发前 2 个——不能再静默截断。"""
+    from boss_greet import sender as sender_mod
+    from boss_greet.config import Config
+    from boss_greet.storage import State
+
+    calls = []
+
+    def fake_send_one(session, job, text, dry_run=False, rehearse=False):
+        calls.append(job.link)
+        return sender_mod.SendResult(link=job.link, company="c", title="t", status="skipped")
+
+    monkeypatch.setattr(sender_mod, "send_one", fake_send_one)
+    monkeypatch.setattr(sender_mod.time, "sleep", lambda *_: None)
+
+    cfg = Config(max_per_batch=2, daily_cap=10)
+    cfg.delay.base = 0
+    cfg.delay.jitter = 0
+    state = State(tmp_path / "state.json")
+    jobs = [Job(link=f"https://x/{i}", title="t", company=f"c{i}") for i in range(5)]
+
+    sender_mod.send_batch(None, jobs, cfg, state)  # session 不会被用到
+
+    out = capsys.readouterr().out
+    assert "单次上限 2 个" in out
+    assert "剩下 3 个留到下一批" in out
+    assert len(calls) == 2

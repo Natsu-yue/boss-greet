@@ -49,6 +49,9 @@ FRESH_WORDS = ("应届", "在校", "实习", "无经验", "经验不限")
 
 CERT_PATTERN = re.compile(r"(CPA|CFA|ACCA|司法考试|法律职业资格|教师资格证?|执业医师|PMP|软考)")
 
+# JD 少于这个字数视为没取到（正常 JD 都在几百字以上）
+MIN_JD_CHARS = 40
+
 
 @dataclass
 class CandidateProfile:
@@ -146,6 +149,25 @@ def parse_requirements(jd_text: str) -> RequirementReport:
     report.certificates = sorted({m.group(1) for m in CERT_PATTERN.finditer(text)})
 
     return report
+
+
+def analyze(
+    jd_text: str,
+    profile: CandidateProfile,
+    min_chars: int = MIN_JD_CHARS,
+) -> tuple[str, list[str], str]:
+    """一把梭：判断 + 原因 + 摘要。
+
+    JD 没取到（空或过短）时返回 ``unknown`` 而不是 ``ok``。这一点很关键：
+    "没读到门槛"和"没有门槛"是两件事，混在一起会让人误以为扫过了。
+    """
+    text = (jd_text or "").strip()
+    if len(text) < min_chars:
+        return "unknown", [f"JD 正文未取到（仅 {len(text)} 字）"], "JD 不可读"
+
+    report = parse_requirements(text)
+    verdict, reasons = evaluate(report, profile)
+    return verdict, reasons, report.summary()
 
 
 def evaluate(report: RequirementReport, profile: CandidateProfile) -> tuple[str, list[str]]:

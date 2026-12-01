@@ -300,6 +300,17 @@ def cmd_check(cfg: Config, args) -> int:
     closed = [row for row, state in checked if state != PAGE_STATE_OPEN]
     print(f"\n检查 {len(checked)} 条：可沟通 {len(checked) - len(closed)}，异常 {len(closed)}")
 
+    # 把「已关闭」记进 state：下次 list/send 会直接跳过，不用再验证一遍
+    truly_closed = [row for row, state in checked if state == PAGE_STATE_CLOSED]
+    if truly_closed:
+        state_store = State(cfg.state_path)
+        for row in truly_closed:
+            state_store.mark_closed(
+                row.get("link") or "",
+                {"company": row.get("company") or "", "title": row.get("title") or ""},
+            )
+        print(f"已记下 {len(truly_closed)} 个已关闭岗位，之后不会再尝试")
+
     if args.prune and closed:
         keep = [Job.from_row(row) for row, state in checked if state == PAGE_STATE_OPEN]
         save_shortlist(cfg.shortlist_path, keep)
@@ -315,7 +326,7 @@ def cmd_scan(cfg: Config, args) -> int:
     """读 JD 正文，标注每个岗位的门槛与匹配结论。"""
     from .browser import Session
     from .crawler import fetch_jd_text
-    from .requirements import CandidateProfile, evaluate, parse_requirements
+    from .requirements import CandidateProfile, analyze
 
     try:
         rows = load_shortlist(cfg.shortlist_path)
@@ -336,29 +347,32 @@ def cmd_scan(cfg: Config, args) -> int:
         return 1
 
     profile = CandidateProfile(degree=cfg.degree)
-    summary = {"ok": 0, "warn": 0, "mismatch": 0}
+    summary = {"ok": 0, "warn": 0, "mismatch": 0, "unknown": 0}
 
     with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
         for row in picked:
             job = Job.from_row(row)
             jd = fetch_jd_text(session, job.link)
-            report = parse_requirements(jd)
-            verdict, reasons = evaluate(report, profile)
+            verdict, reasons, jd_summary = analyze(jd, profile)
             summary[verdict] = summary.get(verdict, 0) + 1
 
             row["jd_verdict"] = verdict
             row["jd_reason"] = "；".join(reasons)
-            row["jd_summary"] = report.summary()
+            row["jd_summary"] = jd_summary
 
             print(f"{row_index(row):3d}. {job.company} | {job.title}")
-            print(f"     JD: {report.summary()}")
+            print(f"     JD: {jd_summary}")
             if reasons:
                 print(f"     → {verdict}：{'；'.join(reasons)}")
             else:
                 print("     → ok")
 
     print(f"\n扫描 {len(picked)} 条：ok {summary.get('ok', 0)}、"
-          f"warn {summary.get('warn', 0)}、mismatch {summary.get('mismatch', 0)}")
+          f"warn {summary.get('warn', 0)}、mismatch {summary.get('mismatch', 0)}、"
+          f"unknown {summary.get('unknown', 0)}")
+    if summary.get("unknown"):
+        print(f"注意：{summary['unknown']} 条没读到 JD 正文，它们的门槛**未经验证**，"
+              "不要当成「没有限制」")
 
     if not args.no_write:
         cfg.shortlist_path.write_text(

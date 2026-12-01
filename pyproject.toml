@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "boss-greet"
-version = "0.5.0"
+version = "0.5.1"
 description = "BOSS 直聘自动打招呼 CLI：本地运行、限速、可审计，默认只打招呼不发简历附件"
 readme = "README.md"
 requires-python = ">=3.10"
