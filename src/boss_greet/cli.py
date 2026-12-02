@@ -76,7 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     send_cmd = sub.add_parser("send", help="给候选清单里的岗位点「立即沟通」并发招呼语")
     send_cmd.add_argument("--only", required=True, help="序号，如 1,3,5 或 2-8")
-    send_cmd.add_argument("--max", type=int, default=None, help="本次最多发多少（默认取配置）")
+    send_cmd.add_argument("--max", default=None,
+                          help="本次最多发多少（默认取配置；all = 不限制）")
+    send_cmd.add_argument("--target", type=int, default=None,
+                          help="一直发到成功 N 条为止（自动跨批，配合单次上限使用）")
     send_cmd.add_argument("--yes", action="store_true", help="确认真的发送（不加只打印）")
     send_cmd.add_argument("--dry-run", action="store_true", help="只打印，不碰浏览器")
     send_cmd.add_argument(
@@ -105,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
     scan_cmd.add_argument("--limit", type=int, default=0, help="最多扫多少条（0 = 全部）")
     scan_cmd.add_argument("--no-write", action="store_true", help="不把结果写回候选清单")
     scan_cmd.add_argument("--headless", action="store_true", help="无头模式")
+
+    export_cmd = sub.add_parser("export", help="把投递记录导出成表格（md / csv）")
+    export_cmd.add_argument("--since", default=None, help="只看这天以后，格式 2026-12-01")
+    export_cmd.add_argument("--format", choices=("md", "csv"), default="md", help="输出格式")
+    export_cmd.add_argument("--out", default=None, help="写到文件；不给就打印到屏幕")
 
     return parser
 
@@ -260,6 +268,32 @@ def cmd_list(cfg: Config, args) -> int:
     return 0
 
 
+def cmd_export(cfg: Config, args) -> int:
+    from .report import collect_rows, render_csv, render_markdown
+
+    state = State(cfg.state_path)
+    rows = collect_rows(state, cfg.logs_dir, cfg.shortlist_path, since=args.since)
+    if not rows:
+        print("没有可导出的记录")
+        return 1
+
+    if args.format == "csv":
+        text = render_csv(rows)
+    else:
+        title = f"# 投递记录（{args.since} 起）" if args.since else "# 投递记录"
+        text = render_markdown(rows, title=title)
+
+    if args.out:
+        path = Path(args.out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8-sig")
+        print(f"已导出 {len(rows)} 条到 {path}")
+        return 0
+
+    print(text)
+    return 0
+
+
 def cmd_check(cfg: Config, args) -> int:
     from .browser import Session
     from .sender import PAGE_STATE_CLOSED, PAGE_STATE_OPEN, job_page_state
@@ -394,6 +428,19 @@ def row_index(row: dict) -> int:
     raise KeyError("候选清单缺少 index/_index 字段")
 
 
+def parse_max(value) -> int | None:
+    """解析 ``--max``。``all``/``0`` 表示不限制（给一个足够大的数）。"""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in ("all", "0", "none", ""):
+        return 10**6
+    try:
+        return int(text)
+    except ValueError as exc:
+        raise SystemExit(f"--max 需要整数或 all，收到 {value!r}") from exc
+
+
 def _parse_indices(spec: str) -> list[int]:
     out: list[int] = []
     for part in spec.replace("，", ",").split(","):
@@ -410,7 +457,7 @@ def _parse_indices(spec: str) -> list[int]:
 
 def cmd_send(cfg: Config, args) -> int:
     from .browser import Session
-    from .sender import send_batch
+    from .sender import send_batch, send_until
 
     cfg.ensure_dirs()
     try:
@@ -442,8 +489,9 @@ def cmd_send(cfg: Config, args) -> int:
 
     jobs = [Job.from_row(row) for row in picked]
 
-    if args.max:
-        cfg.max_per_batch = args.max
+    cap = parse_max(args.max)
+    if cap is not None:
+        cfg.max_per_batch = cap
 
     from . import greeting as greet
 
@@ -467,10 +515,16 @@ def cmd_send(cfg: Config, args) -> int:
 
     state = State(cfg.state_path)
     with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
-        results = send_batch(
-            session, jobs, cfg, state,
-            dry_run=False, rehearse=args.rehearse, retry_failed=args.retry_failed,
-        )
+        if args.target:
+            results = send_until(
+                session, jobs, cfg, state, args.target,
+                dry_run=False, rehearse=args.rehearse, retry_failed=args.retry_failed,
+            )
+        else:
+            results = send_batch(
+                session, jobs, cfg, state,
+                dry_run=False, rehearse=args.rehearse, retry_failed=args.retry_failed,
+            )
 
     if args.rehearse:
         ok = sum(1 for r in results if r.status == "rehearsed")
@@ -499,6 +553,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list(cfg, args)
     if args.command == "scan":
         return cmd_scan(cfg, args)
+    if args.command == "export":
+        return cmd_export(cfg, args)
     if args.command == "check":
         return cmd_check(cfg, args)
     if args.command == "send":

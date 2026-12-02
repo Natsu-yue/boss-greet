@@ -49,6 +49,10 @@ FRESH_WORDS = ("应届", "在校", "实习", "无经验", "经验不限")
 
 CERT_PATTERN = re.compile(r"(CPA|CFA|ACCA|司法考试|法律职业资格|教师资格证?|执业医师|PMP|软考)")
 
+# 院校门槛：「仅限 985/211」「双一流优先」
+SCHOOL_PATTERN = re.compile(r"(985|211|双一流|重点大学|重点院校)")
+SCHOOL_SOFT_WORDS = ("优先", "加分", "者优")
+
 # JD 少于这个字数视为没取到（正常 JD 都在几百字以上）
 MIN_JD_CHARS = 40
 
@@ -62,6 +66,7 @@ class CandidateProfile:
     years: float = 0.0
     accept_science: bool = True       # 接受「理工科」这种宽泛要求
     accept_related: bool = True       # 接受「计算机相关专业」
+    school_tier: str = ""             # 985 / 211 / 双一流；空 = 双非
 
 
 @dataclass
@@ -73,6 +78,8 @@ class RequirementReport:
     min_years: float = 0.0
     fresh_friendly: bool = False
     certificates: list[str] = field(default_factory=list)
+    school_tier: str = ""             # 要求 985 / 211 / 双一流
+    school_soft: bool = False         # True = 只是「优先」，不是硬门槛
 
     def summary(self) -> str:
         parts = []
@@ -85,9 +92,27 @@ class RequirementReport:
             parts.append(f"经验{self.min_years:g}年以上")
         if self.fresh_friendly:
             parts.append("接受应届")
+        if self.school_tier:
+            kind = "优先" if self.school_soft else "硬性"
+            parts.append(f"院校{self.school_tier}（{kind}）")
         if self.certificates:
             parts.append("证书：" + "、".join(self.certificates))
         return "；".join(parts) or "JD 未提取到明确门槛"
+
+
+def _school_ok(required: str, have: str) -> bool:
+    """院校门槛是否满足。空字符串表示「没有名校背景」。"""
+    have = (have or "").strip()
+    required = (required or "").strip()
+    if not required:
+        return True
+    if required in ("985", "985/211"):
+        return have in ("985", "211")
+    if required == "211":
+        return have in ("211", "985")
+    if required == "双一流":
+        return have in ("双一流", "985", "211")
+    return True
 
 
 def _degree_level(name: str) -> int:
@@ -144,6 +169,14 @@ def parse_requirements(jd_text: str) -> RequirementReport:
             years = max(years, float(m.group(1)))
     report.min_years = years
     report.fresh_friendly = any(word in text for word in FRESH_WORDS)
+
+    # ---- 院校 ----
+    school = SCHOOL_PATTERN.search(text)
+    if school:
+        window = text[max(0, school.start() - 10): school.end() + 10]
+        report.school_soft = any(word in window for word in SCHOOL_SOFT_WORDS)
+        tier = school.group(1)
+        report.school_tier = "985/211" if tier in ("985", "211", "重点大学", "重点院校") else tier
 
     # ---- 证书 ----
     report.certificates = sorted({m.group(1) for m in CERT_PATTERN.finditer(text)})
@@ -203,6 +236,14 @@ def evaluate(report: RequirementReport, profile: CandidateProfile) -> tuple[str,
         if verdict == "ok":
             verdict = "warn"
         reasons.append(f"要求 {report.min_years:g} 年经验，你是应届")
+
+    if report.school_tier and not _school_ok(report.school_tier, profile.school_tier):
+        if report.school_soft:
+            verdict = "warn" if verdict == "ok" else verdict
+            reasons.append(f"{report.school_tier}院校优先（你是{profile.school_tier or '双非'}）")
+        else:
+            verdict = "mismatch"
+            reasons.append(f"要求{report.school_tier}院校（你是{profile.school_tier or '双非'}）")
 
     if report.certificates:
         verdict = "warn" if verdict == "ok" else verdict

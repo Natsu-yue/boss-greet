@@ -458,6 +458,36 @@ def skip_reason(job: Job, state: State, cfg: Config, retry_failed: bool = False)
     return ""
 
 
+def send_until(
+    session: Session,
+    jobs: list[Job],
+    cfg: Config,
+    state: State,
+    target: int,
+    **kwargs,
+) -> list[SendResult]:
+    """一批批发，直到成功 ``target`` 条为止。
+
+    单次上限（``max_per_batch``）是为了防手滑，但"我要发 50 个"是真实需求。
+    以前只能手算区间跑五六次命令，容易漏发或重发；这里把循环收进工具里。
+    """
+    results: list[SendResult] = []
+    sent = 0
+    while sent < target:
+        cfg.max_per_batch = target - sent
+        batch = send_batch(session, jobs, cfg, state, **kwargs)
+        if not batch:
+            break
+        got = sum(1 for r in batch if r.status == "applied")
+        results.extend(batch)
+        sent += got
+        if got == 0:
+            # 这一轮一个都没发出去，说明候选里剩下的都不可发，继续只会空转
+            break
+    print(f"\n目标 {target} 条，实际成功 {sent} 条")
+    return results
+
+
 def send_batch(
     session: Session,
     jobs: list[Job],
@@ -525,8 +555,10 @@ def send_batch(
             state.mark_sent(job.link, {"company": job.company, "title": job.title})
         elif result.status == "closed":
             state.mark_closed(job.link, {"company": job.company, "title": job.title})
-        elif result.status in ("error", "partial", "unavailable"):
+        elif result.status in ("error", "partial"):
             state.mark_failed(job.link, result.error or result.status)
+        # "unavailable"（页面上没有沟通按钮）不计失败：可能是临时风控、页面没加载完，
+        # 或者登录态刚好失效。它不代表岗位有问题，不该消耗 max_attempts 的重试额度。
 
         if index < len(queue):
             wait = cfg.delay.between_jobs()

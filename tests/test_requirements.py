@@ -119,3 +119,36 @@ def test_analyze_normal_jd_passes():
     assert verdict == "ok"
     assert reasons == []
     assert "本科" in summary
+
+
+JD_SCHOOL_HARD = "任职要求：仅限 985 院校，本科及以上，计算机相关专业。"
+JD_SCHOOL_SOFT = "任职要求：双一流院校优先，本科及以上。"
+
+
+def test_parse_school_hard_requirement():
+    report = parse_requirements(JD_SCHOOL_HARD)
+    assert report.school_tier == "985/211"
+    assert report.school_soft is False
+
+
+def test_parse_school_soft_requirement():
+    report = parse_requirements(JD_SCHOOL_SOFT)
+    assert report.school_tier == "双一流"
+    assert report.school_soft is True
+
+
+def test_evaluate_mismatch_when_school_hard():
+    verdict, reasons = evaluate(parse_requirements(JD_SCHOOL_HARD), CandidateProfile())
+    assert verdict == "mismatch"
+    assert any("院校" in r for r in reasons)
+
+
+def test_evaluate_warn_when_school_soft():
+    verdict, _ = evaluate(parse_requirements(JD_SCHOOL_SOFT), CandidateProfile())
+    assert verdict == "warn"
+
+
+def test_evaluate_ok_when_candidate_has_985():
+    profile = CandidateProfile(school_tier="985")
+    verdict, _ = evaluate(parse_requirements(JD_SCHOOL_HARD), profile)
+    assert verdict == "ok"

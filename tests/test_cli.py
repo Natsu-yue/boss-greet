@@ -94,3 +94,12 @@ def test_row_index_accepts_both_keys():
     from boss_greet.cli import row_index
     assert row_index({"index": 3}) == 3
     assert row_index({"_index": 4}) == 4
+
+
+def test_parse_max_accepts_all_and_numbers():
+    from boss_greet.cli import parse_max
+
+    assert parse_max(None) is None
+    assert parse_max("all") == 10**6
+    assert parse_max("0") == 10**6
+    assert parse_max("12") == 12

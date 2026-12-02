@@ -73,11 +73,13 @@ boss-greet send --only 1,2,3          # 只打印，不碰浏览器
 | `boss-greet list --include-sent` | 把已投过的岗位也列出来 |
 | `boss-greet list --allow-same-company` | 允许投同一家公司的其他岗位（默认公司打过招呼就跳过） |
 | `boss-greet send --only 1,3,5 [--yes]` | 打招呼；不带 `--yes` 只预览 |
+| `boss-greet send --only 1-60 --target 50` | 一直发到成功 50 条为止（自动跨批） |
 | `boss-greet send --only 1,3,5 --rehearse` | 演练：打字但不发送，用于验证选择器 |
 | `boss-greet send --only 1,3,5 --retry-failed` | 允许重试失败过的岗位（已关闭的仍然跳过） |
 | `boss-greet check [--only 1,3,5] [--prune]` | 逐个校验候选链接是否还开着；`--prune` 剔除失效岗位 |
-| `boss-greet scan [--only 1,3,5] [--limit N]` | 逐个读 JD 正文，标注学历/专业/经验/证书门槛 |
+| `boss-greet scan [--only 1,3,5] [--limit N]` | 逐个读 JD 正文，标注学历/专业/经验/证书/院校门槛 |
 | `boss-greet send --only 1,3,5 --skip-mismatch` | 跳过 scan 判定为门槛不符的岗位 |
+| `boss-greet export [--since 2026-12-01] [--format md]` | 导出投递记录成表格（`--out` 写文件） |
 | `boss-greet status` | 今日配额与最近发送记录 |
 
 ### 先演练，再发送
