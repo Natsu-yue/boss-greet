@@ -110,6 +110,15 @@ return i >= 0 ? body.slice(i, i + 3000) : body.slice(0, 3000);
 """
 
 
+def jd_text_from_tab(tab) -> str:
+    """从当前已打开的详情页取 JD 正文（不再导航）。"""
+    try:
+        text = tab.run_js(JD_TEXT_JS) or ""
+    except Exception:
+        text = ""
+    return str(text).strip()
+
+
 def fetch_jd_text(session: Session, link: str, settle: float = 1.8) -> str:
     """打开岗位详情页，取 JD 正文。
 
@@ -119,11 +128,7 @@ def fetch_jd_text(session: Session, link: str, settle: float = 1.8) -> str:
     tab = session.tab
     tab.get(link)
     time.sleep(settle)
-    try:
-        text = tab.run_js(JD_TEXT_JS) or ""
-    except Exception:
-        text = ""
-    return str(text).strip()
+    return jd_text_from_tab(tab)
 
 
 def fetch_keyword(session: Session, keyword: str, city_name: str, count: int = 15) -> list[Job]:

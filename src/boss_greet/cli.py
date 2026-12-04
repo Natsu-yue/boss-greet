@@ -109,7 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
     check_cmd = sub.add_parser(
         "check", help="逐个打开候选链接，检查岗位是否还开着（发之前先跑一遍）")
     check_cmd.add_argument("--only", default=None, help="只检查这些序号，如 1,3,5")
-    check_cmd.add_argument("--prune", action="store_true", help="把已关闭的岗位从候选清单里删掉")
+    check_cmd.add_argument(
+        "--no-prune", action="store_true",
+        help="保留已关闭的岗位（默认直接删掉）",
+    )
     check_cmd.add_argument("--headless", action="store_true", help="无头模式")
 
     scan_cmd = sub.add_parser(
@@ -118,6 +121,23 @@ def build_parser() -> argparse.ArgumentParser:
     scan_cmd.add_argument("--limit", type=int, default=0, help="最多扫多少条（0 = 全部）")
     scan_cmd.add_argument("--no-write", action="store_true", help="不把结果写回候选清单")
     scan_cmd.add_argument("--headless", action="store_true", help="无头模式")
+
+    run_cmd = sub.add_parser(
+        "run", help="一条命令跑完：抓取 → 筛选 → 校验/读 JD → 发送")
+    run_cmd.add_argument("-p", "--position", action="append", default=None,
+                         help="关键词，可重复或用逗号分隔")
+    run_cmd.add_argument("-c", "--city", default="上海,杭州",
+                         help="城市，可用「江浙沪」这类大区")
+    run_cmd.add_argument("-n", "--count", type=int, default=15, help="每个关键词×城市抓多少")
+    run_cmd.add_argument("--target", type=int, default=20, help="本次想发多少条")
+    run_cmd.add_argument("--buffer", type=float, default=2.0,
+                         help="候选池倍数（默认备 2 倍，校验会掉一批）")
+    run_cmd.add_argument("--for-fresh", action="store_true", help="只要应届/在校/经验不限")
+    run_cmd.add_argument("--min-salary", type=float, default=0.0, help="月薪下限（K）")
+    run_cmd.add_argument("--degree", default=None, help="你的学历：大专/本科/硕士/博士")
+    run_cmd.add_argument("--require-ai", action="store_true", help="只留有 AI 相关词的岗位")
+    run_cmd.add_argument("--yes", action="store_true", help="确认真的发送（不加只准备清单）")
+    run_cmd.add_argument("--headless", action="store_true", help="无头模式")
 
     export_cmd = sub.add_parser("export", help="把投递记录导出成表格（md / csv）")
     export_cmd.add_argument("--since", default=None, help="只看这天以后，格式 2026-12-01")
@@ -308,6 +328,92 @@ def cmd_export(cfg: Config, args) -> int:
     return 0
 
 
+def cmd_run(cfg: Config, args) -> int:
+    """一条命令跑完：抓取 → 筛选 → 校验/读 JD → 分批发送。"""
+    from .browser import Session
+    from .crawler import crawl
+    from .requirements import CandidateProfile
+    from .sender import send_until
+
+    cfg.ensure_dirs()
+    keywords = _expand_keywords(args.position)
+    cities = expand(args.city)
+    if not cities:
+        print(f"没收录城市「{args.city}」，用 `boss-greet cities` 查看支持的城市")
+        return 2
+
+    budget = cfg.daily_cap - State(cfg.state_path).sent_today()
+    target = min(args.target, budget)
+    if target <= 0:
+        print(f"今天已发满 {cfg.daily_cap} 条，明天再来。")
+        return 1
+
+    # 候选池要留缓冲：校验会掉一批关闭岗位、扫描会掉一批门槛不符
+    wanted = max(int(target * args.buffer), target + 10)
+    print(f"目标 {target} 条，候选池按 {wanted} 条准备")
+    print(f"关键词：{', '.join(keywords)}")
+    print(f"城市：{', '.join(cities)}\n")
+
+    with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
+        jobs = crawl(session, keywords, cities, count=args.count, on_progress=print)
+        if not jobs:
+            print("一条都没抓到。先确认登录态：boss-greet login")
+            return 1
+
+        opts = FilterOptions(
+            intern=True,          # run 是"投实习"流程，日薪岗保留
+            for_fresh=args.for_fresh,
+            min_salary=args.min_salary,
+            degree=args.degree or cfg.degree,
+            require_direction=True,
+            require_ai_signal=cfg.require_ai_signal or args.require_ai,
+            allow_content_jobs=cfg.allow_content_jobs,
+            ai_terms=AI_TERMS + tuple(cfg.extra_ai_terms),
+            exclude_terms=EXCLUDED_DOMAIN_TERMS + tuple(cfg.extra_exclude_terms),
+        )
+        passed = rank(apply_filters(jobs, opts))
+        state = State(cfg.state_path)
+        unsent, already = partition_sent(passed, state)
+        unsent, contacted = partition_by_company(unsent, state)
+        print(f"\n筛完：通过 {len(passed)} 条，已投过 {len(already)} 条，"
+              f"公司已联系 {len(contacted)} 条")
+
+        picked = unsent[:wanted]
+        shortlist_rows: list[dict] = []
+        for i, job in enumerate(picked, 1):
+            row = job.to_row()
+            row["index"] = i
+            shortlist_rows.append(row)
+        if not picked:
+            print("没有可投的岗位了，换个关键词试试。")
+            return 1
+        print(f"候选清单：{len(picked)} 条\n")
+
+        closed_links, stats = _scan_rows(
+            session, cfg, shortlist_rows, CandidateProfile(degree=cfg.degree), quiet=False)
+        print(f"\n校验完成：已关闭 {stats['closed']}、门槛不符 {stats['mismatch']}"
+              f"（其中 {stats['by_degree']} 条按学历直接跳过）")
+
+        keep = prune_closed(shortlist_rows, closed_links)
+        cfg.shortlist_path.write_text(
+            json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        if not args.yes:
+            print(f"\n预览模式：以上 {len(keep)} 条已写进 {cfg.shortlist_path}，什么都没发。")
+            print("确认后加 --yes 真正发送，或 `boss-greet send --only 1-10 --yes`")
+            return 0
+
+        jobs_to_send = [Job.from_row(r) for r in keep if r.get("jd_verdict") != "mismatch"]
+        results = send_until(
+            session, jobs_to_send, cfg, state, target,
+            dry_run=False, retry_failed=False, allow_same_company=False,
+        )
+
+    applied = sum(1 for r in results if r.status == "applied")
+    print(f"\n完成：目标 {target} 条，实际发出 {applied} 条")
+    return 0 if applied else 1
+
+
 def cmd_check(cfg: Config, args) -> int:
     from .browser import Session
     from .sender import PAGE_STATE_CLOSED, PAGE_STATE_OPEN, job_page_state
@@ -359,22 +465,96 @@ def cmd_check(cfg: Config, args) -> int:
             )
         print(f"已记下 {len(truly_closed)} 个已关闭岗位，之后不会再尝试")
 
-    if args.prune and closed:
-        keep = [Job.from_row(row) for row, state in checked if state == PAGE_STATE_OPEN]
-        save_shortlist(cfg.shortlist_path, keep)
-        print(f"已从候选清单里删掉 {len(closed)} 条，剩 {len(keep)} 条")
-        print("序号已重新编排，发之前再看一眼 `boss-greet send --only ...` 的预览")
+    # 默认直接删掉：留在清单里只会每天重新验证一次，纯浪费
+    if closed and not getattr(args, "no_prune", False):
+        closed_links = {row.get("link") or "" for row in closed}
+        keep_rows = prune_closed(rows, closed_links)
+        cfg.shortlist_path.write_text(
+            json.dumps(keep_rows, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"已从候选清单里删掉 {len(closed)} 条，剩 {len(keep_rows)} 条（序号已重排）")
     elif closed:
-        print("加 --prune 可以把它们从候选清单里删掉")
+        print("（--no-prune：已关闭的岗位保留在清单里）")
 
     return 0 if not closed else 1
 
 
+def prune_closed(rows: list[dict], closed_links: set[str]) -> list[dict]:
+    """删掉已关闭的岗位并重排序号。
+
+    已关闭的岗位留在清单里只会每天重验一遍，纯浪费；所以默认直接删掉。
+    """
+    keep = [r for r in rows if (r.get("link") or "") not in closed_links]
+    for i, row in enumerate(keep, 1):
+        row["index"] = i
+    return keep
+
+
+def _scan_rows(
+    session,
+    cfg: Config,
+    rows: list[dict],
+    profile,
+    *,
+    quiet: bool = False,
+) -> tuple[set[str], dict[str, int]]:
+    """打开每个候选页，一次完成「判关闭 + 读 JD 门槛」。
+
+    以前 check 和 scan 各开一遍页面（43 条 = 86 次加载），现在合并成一次。
+    已关闭的岗位会写进 state 并从候选清单里删掉——留着只会每天重验一遍。
+    """
+    from .crawler import jd_text_from_tab
+    from .filters import degree_too_high
+    from .requirements import analyze
+    from .sender import PAGE_STATE_CLOSED, job_page_state
+
+    state_store = State(cfg.state_path)
+    stats = {"ok": 0, "warn": 0, "mismatch": 0, "unknown": 0, "closed": 0, "by_degree": 0}
+    closed_links: set[str] = set()
+    tab = session.tab
+
+    for row in rows:
+        job = Job.from_row(row)
+        card_degree = row.get("degree") or job.degree or ""
+
+        # 卡片上就写着「硕士」的，没必要打开详情页
+        if degree_too_high(card_degree, profile.degree):
+            row["jd_verdict"] = "mismatch"
+            row["jd_reason"] = f"卡片学历要求{card_degree}"
+            row["jd_summary"] = "未打开详情页（列表页学历已不符）"
+            stats["mismatch"] += 1
+            stats["by_degree"] += 1
+            if not quiet:
+                print(f"{row_index(row):3d}. {job.company} | {job.title} → 跳过：要求{card_degree}")
+            continue
+
+        tab.get(job.link)
+        time.sleep(1.6)
+
+        if job_page_state(tab) == PAGE_STATE_CLOSED:
+            state_store.mark_closed(job.link, {"company": job.company, "title": job.title})
+            closed_links.add(job.link)
+            stats["closed"] += 1
+            if not quiet:
+                print(f"{row_index(row):3d}. {job.company} | {job.title} → 已关闭，从清单删除")
+            continue
+
+        verdict, reasons, jd_summary = analyze(jd_text_from_tab(tab), profile)
+        stats[verdict] = stats.get(verdict, 0) + 1
+        row["jd_verdict"] = verdict
+        row["jd_reason"] = "；".join(reasons)
+        row["jd_summary"] = jd_summary
+        if not quiet:
+            print(f"{row_index(row):3d}. {job.company} | {job.title}")
+            print(f"     JD: {jd_summary}")
+            print(f"     → {verdict}：{'；'.join(reasons)}" if reasons else "     → ok")
+
+    return closed_links, stats
+
+
 def cmd_scan(cfg: Config, args) -> int:
-    """读 JD 正文，标注每个岗位的门槛与匹配结论。"""
+    """读 JD 正文，标注每个岗位的门槛与匹配结论（顺带剔除已关闭岗位）。"""
     from .browser import Session
-    from .crawler import fetch_jd_text
-    from .requirements import CandidateProfile, analyze
+    from .requirements import CandidateProfile
 
     try:
         rows = load_shortlist(cfg.shortlist_path)
@@ -395,34 +575,22 @@ def cmd_scan(cfg: Config, args) -> int:
         return 1
 
     profile = CandidateProfile(degree=cfg.degree)
-    summary = {"ok": 0, "warn": 0, "mismatch": 0, "unknown": 0}
-
     with Session(cfg.browser_port, cfg.profile_dir, headless=args.headless) as session:
-        for row in picked:
-            job = Job.from_row(row)
-            jd = fetch_jd_text(session, job.link)
-            verdict, reasons, jd_summary = analyze(jd, profile)
-            summary[verdict] = summary.get(verdict, 0) + 1
+        closed_links, stats = _scan_rows(session, cfg, picked, profile)
 
-            row["jd_verdict"] = verdict
-            row["jd_reason"] = "；".join(reasons)
-            row["jd_summary"] = jd_summary
-
-            print(f"{row_index(row):3d}. {job.company} | {job.title}")
-            print(f"     JD: {jd_summary}")
-            if reasons:
-                print(f"     → {verdict}：{'；'.join(reasons)}")
-            else:
-                print("     → ok")
-
-    print(f"\n扫描 {len(picked)} 条：ok {summary.get('ok', 0)}、"
-          f"warn {summary.get('warn', 0)}、mismatch {summary.get('mismatch', 0)}、"
-          f"unknown {summary.get('unknown', 0)}")
-    if summary.get("unknown"):
-        print(f"注意：{summary['unknown']} 条没读到 JD 正文，它们的门槛**未经验证**，"
+    print(f"\n扫描 {len(picked)} 条：ok {stats['ok']}、warn {stats['warn']}、"
+          f"mismatch {stats['mismatch']}（其中 {stats['by_degree']} 条按列表页学历直接跳过）、"
+          f"unknown {stats['unknown']}、已关闭 {stats['closed']}")
+    if stats["unknown"]:
+        print(f"注意：{stats['unknown']} 条没读到 JD 正文，它们的门槛**未经验证**，"
               "不要当成「没有限制」")
 
-    if not args.no_write:
+    if closed_links:
+        keep = prune_closed(rows, closed_links)
+        cfg.shortlist_path.write_text(
+            json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"已删掉 {len(closed_links)} 个已关闭岗位，清单剩 {len(keep)} 条（序号已重排）")
+    elif not args.no_write:
         cfg.shortlist_path.write_text(
             json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"结果已写回 {cfg.shortlist_path}（send --skip-mismatch 会用到）")
@@ -569,6 +737,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list(cfg, args)
     if args.command == "scan":
         return cmd_scan(cfg, args)
+    if args.command == "run":
+        return cmd_run(cfg, args)
     if args.command == "export":
         return cmd_export(cfg, args)
     if args.command == "check":

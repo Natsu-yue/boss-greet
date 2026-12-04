@@ -103,3 +103,27 @@ def test_parse_max_accepts_all_and_numbers():
     assert parse_max("all") == 10**6
     assert parse_max("0") == 10**6
     assert parse_max("12") == 12
+
+
+def test_degree_too_high_uses_card_label():
+    from boss_greet.filters import degree_too_high
+
+    assert degree_too_high("硕士", "本科") is True
+    assert degree_too_high("博士", "本科") is True
+    assert degree_too_high("本科", "本科") is False
+    assert degree_too_high("学历不限", "本科") is False
+    assert degree_too_high("", "本科") is False
+
+
+def test_prune_closed_removes_and_reindexes():
+    from boss_greet.cli import prune_closed
+
+    rows = [
+        {"index": 1, "link": "a"},
+        {"index": 2, "link": "b"},
+        {"index": 3, "link": "c"},
+    ]
+    keep = prune_closed(rows, {"b"})
+
+    assert [r["link"] for r in keep] == ["a", "c"]
+    assert [r["index"] for r in keep] == [1, 2]

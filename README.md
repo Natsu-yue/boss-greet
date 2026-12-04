@@ -77,8 +77,9 @@ boss-greet send --only 1,2,3          # 只打印，不碰浏览器
 | `boss-greet send --only 1,3,5 --rehearse` | 演练：打字但不发送，用于验证选择器 |
 | `boss-greet send --only 1,3,5 --retry-failed` | 允许重试失败过的岗位（已关闭的仍然跳过） |
 | `boss-greet send --only 1,3,5 --allow-same-company` | 允许给已打过招呼的公司发它的其他岗位 |
-| `boss-greet check [--only 1,3,5] [--prune]` | 逐个校验候选链接是否还开着；`--prune` 剔除失效岗位 |
-| `boss-greet scan [--only 1,3,5] [--limit N]` | 逐个读 JD 正文，标注学历/专业/经验/证书/院校门槛 |
+| `boss-greet run -p 词 -c 城市 --target 50 [--yes]` | 一条命令跑完：抓取→筛选→校验→读 JD→发送 |
+| `boss-greet check [--only 1,3,5]` | 逐个校验候选链接是否还开着（已关闭的直接删掉，`--no-prune` 保留） |
+| `boss-greet scan [--only 1,3,5] [--limit N]` | 一次打开同时判关闭 + 读 JD 门槛（已关闭的直接删掉） |
 | `boss-greet send --only 1,3,5 --skip-mismatch` | 跳过 scan 判定为门槛不符的岗位 |
 | `boss-greet export [--since 2026-12-01] [--format md]` | 导出投递记录成表格（`--out` 写文件） |
 | `boss-greet status` | 今日配额与最近发送记录 |

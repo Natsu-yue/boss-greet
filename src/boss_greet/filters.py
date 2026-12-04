@@ -103,6 +103,16 @@ def degree_rank(job: Job) -> int:
     return DEGREE_ORDER.get((job.degree or "").strip() or "学历不限", 0)
 
 
+def degree_too_high(card_degree: str, my_degree: str = "本科") -> bool:
+    """卡片上的学历要求是否已经高于你。
+
+    列表卡片就带学历标签，能提前挡掉「硕士起」的岗位，省一次详情页加载。
+    """
+    need = DEGREE_ORDER.get((card_degree or "").strip() or "学历不限", 0)
+    have = DEGREE_ORDER.get((my_degree or "本科").strip(), 3)
+    return need > have
+
+
 def is_daily_rate(job: Job) -> bool:
     return any(unit in (job.salary or "") for unit in DAILY_UNITS)
 
