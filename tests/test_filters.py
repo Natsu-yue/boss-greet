@@ -198,3 +198,15 @@ def test_rank_puts_priority_city_first():
     ]
     ordered = rank(jobs, priority_cities=("泰州",))
     assert ordered[0].city == "泰州"
+
+
+def test_degree_words_in_title_are_rejected():
+    opts = FilterOptions(intern=True)
+    for title in ("AI产品经理（研究生）", "大模型算法工程师-硕士", "AI研究员（博士）"):
+        reason = rejection_reason(make(title), opts)
+        assert reason and "学历门槛" in reason, title
+
+
+def test_bachelor_titles_not_rejected_by_degree_word():
+    opts = FilterOptions(intern=True)
+    assert rejection_reason(make("AI产品实习生（本科及以上）"), opts) is None

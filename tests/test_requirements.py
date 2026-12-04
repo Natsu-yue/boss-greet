@@ -152,3 +152,16 @@ def test_evaluate_ok_when_candidate_has_985():
     profile = CandidateProfile(school_tier="985")
     verdict, _ = evaluate(parse_requirements(JD_SCHOOL_HARD), profile)
     assert verdict == "ok"
+
+
+def test_soft_degree_is_warn_not_mismatch():
+    """「硕士优先」只是加分项，不该判死。"""
+    verdict, reasons = evaluate(parse_requirements("硕士优先，专业不限"), CandidateProfile())
+    assert verdict == "warn"
+    assert any("优先" in r for r in reasons)
+
+
+def test_hard_degree_is_mismatch():
+    for text in ("研究生及以上学历", "仅限硕士研究生", "统招硕士"):
+        verdict, _ = evaluate(parse_requirements(text), CandidateProfile())
+        assert verdict == "mismatch", text

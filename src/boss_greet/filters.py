@@ -65,6 +65,12 @@ BAD_SOURCE_TERMS: tuple[str, ...] = (
     "电商运营", "外包", "驻场",
 )
 
+# 标题/标签里直接写学历门槛的：你是本科，看到这些直接跳过。
+# 列表卡片的 degree 字段也会挡（`degree_too_high`），这里是补标题里的漏网之鱼。
+DEGREE_GATE_TERMS: tuple[str, ...] = (
+    "研究生", "硕士", "博士", "硕博", "MBA", "博士后",
+)
+
 
 @dataclass
 class FilterOptions:
@@ -171,6 +177,11 @@ def rejection_reason(job: Job, opts: FilterOptions) -> str | None:
     candidate = DEGREE_ORDER.get(opts.degree, 3)
     if degree_rank(job) > candidate:
         return f"要求{job.degree}"
+
+    # 卡片学历字段没写、但标题/标签里写着「研究生」「硕士」的，也要挡
+    degree_word = excluded_domain(job, DEGREE_GATE_TERMS)
+    if degree_word:
+        return f"学历门槛（含「{degree_word}」）"
 
     if salary_floor(job) < opts.min_salary:
         return f"薪资低于 {opts.min_salary:.0f}K"

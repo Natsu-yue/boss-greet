@@ -26,12 +26,18 @@ DEGREE_LEVELS = {
 
 # 「本科及以上」「统招本科」这类表达里的学历词
 DEGREE_PATTERN = re.compile(
-    r"(学历不限|不限学历|大专及以上|大专以上|统招本科|全日制本科|本科及以上|本科以上|"
-    r"硕士及以上|硕士以上|研究生及以上|博士)"
+    r"(学历不限|不限学历|大专及以上|大专以上|统招(?:本科|硕士|研究生|博士)|"
+    r"全日制本科|本科及以上|本科以上|"
+    r"硕士及以上|硕士以上|研究生及以上|博士|"
+    r"硕士优先|研究生优先|博士优先|硕士研究生|博士研究生)"
 )
 
-# 硬性语气词：出现在学历词附近时，视为硬门槛
-HARD_WORDS = ("仅限", "只限", "只招", "必须", "要求", "须", "限")
+# 硬性语气词：出现在学历词附近时，视为硬门槛。
+# 注意别放裸的「限」——「专业不限」里也有「限」，会把软性要求误判成硬门槛。
+HARD_WORDS = ("仅限", "只限", "只招", "必须", "要求", "须")
+
+# 软性语气词：只写「优先」的，不该判死
+SOFT_WORDS = ("优先", "加分", "者优")
 
 MAJOR_UNRESTRICTED = ("专业不限", "不限专业", "专业不作限制")
 MAJOR_RELATED = (
@@ -73,6 +79,7 @@ class CandidateProfile:
 class RequirementReport:
     degree: str = "未提及"
     degree_hard: bool = False
+    degree_soft: bool = False         # True = 只是「优先」，不是硬门槛
     major_kind: str = "未提及"        # 未提及 / 不限 / 计算机相关 / 理工科 / 特定专业
     majors: list[str] = field(default_factory=list)
     min_years: float = 0.0
@@ -84,7 +91,8 @@ class RequirementReport:
     def summary(self) -> str:
         parts = []
         if self.degree != "未提及":
-            parts.append(f"学历{self.degree}{'（硬性）' if self.degree_hard else ''}")
+            tag = "（硬性）" if self.degree_hard else ("（优先）" if self.degree_soft else "")
+            parts.append(f"学历{self.degree}{tag}")
         if self.major_kind != "未提及":
             extra = f"：{'、'.join(self.majors[:3])}" if self.majors else ""
             parts.append(f"专业{self.major_kind}{extra}")
@@ -141,6 +149,9 @@ def parse_requirements(jd_text: str) -> RequirementReport:
                     break
         window = text[max(0, match.start() - 6): match.end() + 6]
         report.degree_hard = any(word in window for word in HARD_WORDS)
+        # 「硕士优先」「研究生优先」只是加分项，不该当硬门槛判死
+        report.degree_soft = (not report.degree_hard) and any(
+            word in window for word in SOFT_WORDS)
 
     # ---- 专业 ----
     if any(word in text for word in MAJOR_UNRESTRICTED):
@@ -216,8 +227,12 @@ def evaluate(report: RequirementReport, profile: CandidateProfile) -> tuple[str,
         need = _degree_level(report.degree)
         have = _degree_level(profile.degree)
         if need > have:
-            verdict = "mismatch"
-            reasons.append(f"要求{report.degree}，你是{profile.degree}")
+            if report.degree_soft and not report.degree_hard:
+                verdict = "warn" if verdict == "ok" else verdict
+                reasons.append(f"{report.degree}优先（你是{profile.degree}）")
+            else:
+                verdict = "mismatch"
+                reasons.append(f"要求{report.degree}，你是{profile.degree}")
 
     if report.major_kind == "特定专业":
         hit = [m for m in report.majors if any(k in m for k in profile.major_keywords)]
