@@ -38,18 +38,31 @@ DIRECTIONS: dict[str, tuple[str, ...]] = {
     "低代码": ("低代码", "LowCode", "无代码", "零代码", "FDE"),
 }
 
-# 「方向命中」还不够：标题里有「开发」「工程师」的岗位太多了，单片机、机器人、
-# 平面设计都会命中。所以再加两条硬规则——必须真的有 AI 信号，且不能是明确排除的领域。
+# AI 信号词：标题/标签里出现任意一个，才算"和 AI 有关"。
+# 是否**必须**命中由 ``FilterOptions.require_ai_signal`` 决定，默认不强制
+# ——纯全栈/后端岗也保留，只是不占 AI 优先位。
 AI_TERMS: tuple[str, ...] = (
-    "AI", "人工智能", "大模型", "LLM", "GPT", "AIGC", "智能体", "Agent",
-    "RAG", "Prompt", "提示词", "多模态", "生成式", "机器学习", "深度学习", "模型",
+    "AI", "人工智能", "大模型", "大语言模型", "LLM", "GPT", "AIGC", "智能体", "Agent",
+    "RAG", "检索增强", "知识库", "Prompt", "提示词", "多模态", "生成式",
+    "机器学习", "深度学习", "模型", "微调", "预训练", "推理", "向量", "语料",
+    "智能问答", "智能客服", "数字人", "OpenAI", "ChatGPT", "Claude", "CV", "NLP", "OCR",
 )
 
-# 明确不要的方向：机器人/具身/硬件，以及 AIGC 里的设计、剪辑、内容制作岗
+# 明确不要的方向：机器人/具身/硬件/设计。这些和"内容岗"不同，任何模式下都排除。
 EXCLUDED_DOMAIN_TERMS: tuple[str, ...] = (
     "机器人", "具身", "四足", "巡检", "硬件", "单片机", "嵌入式", "电路", "机械",
-    "平面设计", "视觉设计", "美工", "插画", "剪辑", "摄影", "漫剧", "编导", "主播",
-    "制作", "短剧", "动画", "配音", "文案", "编剧",
+    "平面设计", "视觉设计", "美工", "插画",
+)
+
+# 内容制作类岗位：默认排除，``allow_content_jobs=True`` 时保留
+CONTENT_TERMS: tuple[str, ...] = (
+    "制作", "短剧", "动画", "配音", "文案", "编剧", "漫剧", "编导", "主播", "剪辑", "摄影",
+)
+
+# 明显不是"正经实习/校招"的措辞
+BAD_SOURCE_TERMS: tuple[str, ...] = (
+    "众包", "实训", "学徒", "讲师", "教师", "课程顾问", "招生", "直播", "带货",
+    "电商运营", "外包", "驻场",
 )
 
 
@@ -61,6 +74,13 @@ class FilterOptions:
     degree: str = "本科"
     require_direction: bool = True
     extra_bad_title: tuple[str, ...] = field(default_factory=tuple)
+    # 三个开关默认都从宽：全栈/后端这类通用开发岗保留，内容岗和杂项来源排除
+    require_ai_signal: bool = False
+    allow_content_jobs: bool = False
+    ai_terms: tuple[str, ...] = field(default_factory=lambda: AI_TERMS)
+    exclude_terms: tuple[str, ...] = field(default_factory=lambda: EXCLUDED_DOMAIN_TERMS)
+    content_terms: tuple[str, ...] = field(default_factory=lambda: CONTENT_TERMS)
+    bad_source_terms: tuple[str, ...] = field(default_factory=lambda: BAD_SOURCE_TERMS)
 
 
 def salary_floor(job: Job) -> float:
@@ -97,19 +117,16 @@ def direction_hits(job: Job) -> list[str]:
     return [name for name, words in DIRECTIONS.items() if any(w in text for w in words)]
 
 
-def has_ai_signal(job: Job) -> bool:
-    """标题/标签里有没有 AI 相关词。
+def has_ai_signal(job: Job, terms: tuple[str, ...] | None = None) -> bool:
+    """标题/标签里有没有 AI 相关词。"""
+    text = job.searchable().lower()
+    return any(word.lower() in text for word in (terms or AI_TERMS))
 
-    没有就是「通用开发岗」或「AIGC 设计岗」，不该进候选。
-    """
+
+def excluded_domain(job: Job, terms: tuple[str, ...] | None = None) -> str:
+    """命中排除词时返回那个词，否则空串。"""
     text = job.searchable()
-    return any(word.lower() in text.lower() for word in AI_TERMS)
-
-
-def excluded_domain(job: Job) -> str:
-    """命中排除方向时返回那个词，否则空串。"""
-    text = job.searchable()
-    for word in EXCLUDED_DOMAIN_TERMS:
+    for word in (terms or EXCLUDED_DOMAIN_TERMS):
         if word in text:
             return word
     return ""
@@ -149,13 +166,20 @@ def rejection_reason(job: Job, opts: FilterOptions) -> str | None:
         return f"薪资低于 {opts.min_salary:.0f}K"
 
     if opts.require_direction:
-        domain = excluded_domain(job)
+        domain = excluded_domain(job, opts.exclude_terms)
         if domain:
             return f"明确排除的方向（含「{domain}」）"
+        if not opts.allow_content_jobs:
+            content = excluded_domain(job, opts.content_terms)
+            if content:
+                return f"内容制作类岗位（含「{content}」）"
+        bad = excluded_domain(job, opts.bad_source_terms)
+        if bad:
+            return f"不像正经实习/校招（含「{bad}」）"
         if not direction_hits(job):
             return "方向不匹配"
-        if not has_ai_signal(job):
-            return "没有 AI 相关信号（纯通用开发/设计岗）"
+        if opts.require_ai_signal and not has_ai_signal(job, opts.ai_terms):
+            return "没有 AI 相关信号（纯通用开发岗）"
 
     return None
 

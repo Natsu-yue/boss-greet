@@ -154,14 +154,26 @@ def test_aigc_designer_is_rejected():
     assert reason and "排除" in reason
 
 
-def test_generic_dev_without_ai_is_rejected():
-    reason = rejection_reason(make("后端开发工程师"), FilterOptions(intern=True))
+def test_generic_dev_kept_by_default():
+    """默认口径：全栈/后端这类通用开发岗保留（只是不占 AI 优先位）。"""
+    assert rejection_reason(make("后端开发工程师"), FilterOptions(intern=True)) is None
+    assert rejection_reason(make("全栈工程师"), FilterOptions(intern=True)) is None
+
+
+def test_generic_dev_rejected_when_ai_required():
+    opts = FilterOptions(intern=True, require_ai_signal=True)
+    reason = rejection_reason(make("后端开发工程师"), opts)
     assert reason and "AI" in reason
 
 
-def test_content_production_is_rejected():
+def test_content_production_rejected_by_default():
     reason = rejection_reason(make("AIGC制作（小白友好/包食宿）"), FilterOptions(intern=True))
-    assert reason and "排除" in reason
+    assert reason and "内容" in reason
+
+
+def test_content_jobs_can_be_allowed():
+    opts = FilterOptions(intern=True, allow_content_jobs=True)
+    assert rejection_reason(make("AIGC制作（小白友好/包食宿）"), opts) is None
 
 
 def test_real_ai_job_passes():

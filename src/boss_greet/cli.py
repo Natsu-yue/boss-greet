@@ -16,6 +16,8 @@ from .cities import all_cities, expand
 from .config import Config, default_data_dir
 from .crawler import RiskControlError, crawl
 from .filters import (
+    AI_TERMS,
+    EXCLUDED_DOMAIN_TERMS,
     FilterOptions,
     apply_filters,
     explain,
@@ -63,6 +65,10 @@ def build_parser() -> argparse.ArgumentParser:
     list_cmd.add_argument("--min-salary", type=float, default=0.0, help="月薪下限（K）")
     list_cmd.add_argument("--degree", default=None, help="你的学历：大专/本科/硕士/博士")
     list_cmd.add_argument("--all", action="store_true", help="不按方向过滤")
+    list_cmd.add_argument(
+        "--require-ai", action="store_true",
+        help="只保留有 AI 相关词的岗位（纯全栈/后端会被剔除）",
+    )
     list_cmd.add_argument("--limit", type=int, default=40, help="最多显示多少条")
     list_cmd.add_argument("--explain", action="store_true", help="同时打印被剔除岗位的原因")
     list_cmd.add_argument(
@@ -229,6 +235,10 @@ def cmd_list(cfg: Config, args) -> int:
         min_salary=args.min_salary,
         degree=args.degree or cfg.degree,
         require_direction=not args.all,
+        require_ai_signal=cfg.require_ai_signal or getattr(args, "require_ai", False),
+        allow_content_jobs=cfg.allow_content_jobs,
+        ai_terms=AI_TERMS + tuple(cfg.extra_ai_terms),
+        exclude_terms=EXCLUDED_DOMAIN_TERMS + tuple(cfg.extra_exclude_terms),
     )
     passed = rank(apply_filters(jobs, opts))
 

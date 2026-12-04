@@ -57,3 +57,33 @@ def test_expand_numeric_city_code():
     # 城市表没收录的地方可以直接传 BOSS 编码
     assert expand("101020100") == ["101020100"]
     assert resolve("101020100") == "101020100"
+
+
+def test_filter_section_is_parsed(tmp_path):
+    """[filter] 段能覆盖默认口径，含中文词表和 BOM 文件。"""
+    from boss_greet.config import Config
+
+    text = (
+        "[filter]\n"
+        "require_ai_signal = true\n"
+        "allow_content_jobs = true\n"
+        'extra_ai_terms = ["具身智能"]\n'
+        'extra_exclude_terms = ["保险"]\n'
+    )
+    (tmp_path / "config.toml").write_text(text, encoding="utf-8-sig")
+
+    cfg = Config.load(tmp_path)
+
+    assert cfg.require_ai_signal is True
+    assert cfg.allow_content_jobs is True
+    assert cfg.extra_ai_terms == ("具身智能",)
+    assert cfg.extra_exclude_terms == ("保险",)
+
+
+def test_config_defaults_keep_generic_dev(tmp_path):
+    """没有 [filter] 段时，默认不强制 AI 信号（全栈/后端保留）。"""
+    from boss_greet.config import Config
+
+    cfg = Config.load(tmp_path)
+    assert cfg.require_ai_signal is False
+    assert cfg.allow_content_jobs is False

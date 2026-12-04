@@ -57,6 +57,11 @@ class Config:
     daily_cap: int = 20
     max_per_batch: int = 10
     max_attempts: int = 2
+    # 过滤口径（词表见 filters.py，这里只放开关和追加词）
+    require_ai_signal: bool = False
+    allow_content_jobs: bool = False
+    extra_ai_terms: tuple[str, ...] = ()
+    extra_exclude_terms: tuple[str, ...] = ()
     headless: bool = False
     delay: DelayPolicy = field(default_factory=DelayPolicy)
     # 过滤默认值
@@ -98,7 +103,8 @@ class Config:
     # ---- 载入 ----
     @classmethod
     def load(cls, data_dir: Path | None = None) -> Config:
-        cfg = cls(data_dir=(data_dir or default_data_dir()))
+        # 允许传字符串（脚本里很常见），否则 self.data_dir / "config.toml" 会炸
+        cfg = cls(data_dir=Path(data_dir) if data_dir else default_data_dir())
         cfg._merge_file()
         return cfg
 
@@ -121,7 +127,8 @@ class Config:
                 )
                 return
         try:
-            raw = _toml.loads(path.read_text(encoding="utf-8"))
+            # utf-8-sig：Windows 记事本保存的配置常带 BOM，tomllib 会直接报错
+            raw = _toml.loads(path.read_text(encoding="utf-8-sig"))
         except Exception as exc:
             print(f"[warn] 读不了 {path}：{exc}，用默认配置", file=sys.stderr)
             return
@@ -135,6 +142,13 @@ class Config:
             self.degree = deg
         if "intern_mode" in raw:
             self.intern_mode = bool(raw["intern_mode"])
+        if isinstance(flt := raw.get("filter"), dict):
+            self.require_ai_signal = bool(flt.get("require_ai_signal", self.require_ai_signal))
+            self.allow_content_jobs = bool(flt.get("allow_content_jobs", self.allow_content_jobs))
+            self.extra_ai_terms = tuple(flt.get("extra_ai_terms", self.extra_ai_terms))
+            self.extra_exclude_terms = tuple(
+                flt.get("extra_exclude_terms", self.extra_exclude_terms))
+
         if isinstance(delay := raw.get("delay"), dict):
             self.delay = DelayPolicy(
                 base=float(delay.get("base", self.delay.base)),
@@ -172,6 +186,16 @@ degree = "本科"
 
 # 找实习时设为 true，会保留「实习/助理/标注」和日薪岗位
 intern_mode = false
+
+[filter]
+# true = 只保留标题/标签里有 AI 相关词的岗位（纯全栈、纯后端会被剔除）
+require_ai_signal = false
+# true = 保留「AIGC制作 / 剪辑 / 文案」这类内容岗
+allow_content_jobs = false
+# 追加自己的 AI 信号词（会并到内置词表里）
+extra_ai_terms = []
+# 追加自己想排除的方向
+extra_exclude_terms = []
 
 [delay]
 # 两个岗位之间的等待 = base + random(0, jitter) 秒

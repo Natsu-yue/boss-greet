@@ -117,9 +117,20 @@ boss-greet send --only 1 --rehearse
 | 学历要求高于你 | 剔除 | 剔除 |
 | `--for-fresh` 时经验要求高于应届 | 剔除 | 剔除 |
 | 标题/标签不命中任何方向 | 剔除（`--all` 关闭） | 同左 |
+| 明确排除的方向（机器人/具身/硬件/单片机/平面设计） | 剔除 | 剔除 |
+| 内容制作类（制作/剪辑/文案/短剧…） | 剔除（`allow_content_jobs` 放开） | 同左 |
+| 不像正经实习（众包/实训/讲师/招生/直播…） | 剔除 | 剔除 |
+| 没有 AI 相关词（纯全栈/后端） | **保留**；`--require-ai` 才剔除 | 同左 |
 
-方向词表在 `src/boss_greet/filters.py` 的 `DIRECTIONS`，直接改就行——这是设计上留给你的
-定制点，不用改逻辑。
+方向词表和三类排除词都在 `src/boss_greet/filters.py`，但**日常调整用配置就行**：
+
+```toml
+[filter]
+require_ai_signal = false      # true = 只留有 AI 相关词的岗位
+allow_content_jobs = false     # true = 保留 AIGC 制作/剪辑/文案
+extra_ai_terms = ["具身智能"]   # 追加 AI 信号词（并进内置词表）
+extra_exclude_terms = ["保险"]  # 追加排除方向
+```
 
 排序按 HR 活跃度（在线 > 刚刚 > 今日）再按薪资下限，因为**先发会回你的人**比先发高分的人更划算。
 
