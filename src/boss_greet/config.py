@@ -62,6 +62,7 @@ class Config:
     allow_content_jobs: bool = False
     extra_ai_terms: tuple[str, ...] = ()
     extra_exclude_terms: tuple[str, ...] = ()
+    priority_cities: tuple[str, ...] = ("泰州",)
     headless: bool = False
     delay: DelayPolicy = field(default_factory=DelayPolicy)
     # 过滤默认值
@@ -142,6 +143,9 @@ class Config:
             self.degree = deg
         if "intern_mode" in raw:
             self.intern_mode = bool(raw["intern_mode"])
+        if isinstance(pc := raw.get("priority_cities"), list):
+            self.priority_cities = tuple(str(x) for x in pc)
+
         if isinstance(flt := raw.get("filter"), dict):
             self.require_ai_signal = bool(flt.get("require_ai_signal", self.require_ai_signal))
             self.allow_content_jobs = bool(flt.get("allow_content_jobs", self.allow_content_jobs))
@@ -186,6 +190,9 @@ degree = "本科"
 
 # 找实习时设为 true，会保留「实习/助理/标注」和日薪岗位
 intern_mode = false
+
+# 优先城市：这些城市的岗位排在最前（离家近优先）
+priority_cities = ["泰州"]
 
 [filter]
 # true = 只保留标题/标签里有 AI 相关词的岗位（纯全栈、纯后端会被剔除）

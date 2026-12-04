@@ -13,6 +13,22 @@ def test_expand_region():
     assert all(n in CITY_CODES for n in names)
 
 
+def test_expand_region_includes_taizhou_first():
+    """泰州是苏中城市，被并进江浙沪并排在最前（优先抓取）。"""
+    names = expand("江浙沪")
+    assert names[0] == "泰州"
+    assert "扬州" in names and "镇江" in names and "盐城" in names
+
+
+def test_expand_suzhong_region():
+    assert expand("苏中") == ["泰州", "扬州", "镇江", "南通"]
+
+
+def test_expand_mixed_region_and_city():
+    names = expand("泰州,上海")
+    assert names == ["泰州", "上海"]
+
+
 def test_expand_multi_city_string():
     assert expand("上海,杭州") == ["上海", "杭州"]
     assert expand("上海，杭州") == ["上海", "杭州"]

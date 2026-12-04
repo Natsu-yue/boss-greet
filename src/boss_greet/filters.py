@@ -210,13 +210,17 @@ def explain(jobs: list[Job], opts: FilterOptions, limit: int = 15) -> list[str]:
     return out
 
 
-def rank(jobs: list[Job]) -> list[Job]:
-    """HR 越活跃越靠前，其次薪资下限高的靠前。"""
+def rank(jobs: list[Job], priority_cities: tuple[str, ...] = ()) -> list[Job]:
+    """优先城市 > HR 活跃度 > 薪资下限。
+
+    ``priority_cities`` 用来把"离家近"的城市顶到最前——比如泰州。
+    """
 
     def key(job: Job):
         hr = job.extra.get("hr_activity", "") if job.extra else ""
         hr_rank = 0 if "在线" in hr else 1 if "刚刚" in hr else 2 if "今日" in hr else 3
-        return (hr_rank, -salary_floor(job), job.company)
+        city_rank = 0 if (job.city or "") in priority_cities else 1
+        return (city_rank, hr_rank, -salary_floor(job), job.company)
 
     return sorted(jobs, key=key)
 

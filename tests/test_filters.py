@@ -186,3 +186,15 @@ def test_real_ai_job_passes():
 def test_direction_filter_can_be_disabled():
     opts = FilterOptions(intern=True, require_direction=False)
     assert rejection_reason(make("单片机全栈工程师"), opts) is None
+
+
+def test_rank_puts_priority_city_first():
+    from boss_greet.filters import rank
+
+    jobs = [
+        Job(link="a", title="AI产品经理", company="甲公司", city="上海", salary="20-30K"),
+        Job(link="b", title="AI产品经理", company="乙公司", city="泰州", salary="10-15K"),
+        Job(link="c", title="AI产品经理", company="丙公司", city="杭州", salary="25-35K"),
+    ]
+    ordered = rank(jobs, priority_cities=("泰州",))
+    assert ordered[0].city == "泰州"

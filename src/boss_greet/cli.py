@@ -126,8 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
         "run", help="一条命令跑完：抓取 → 筛选 → 校验/读 JD → 发送")
     run_cmd.add_argument("-p", "--position", action="append", default=None,
                          help="关键词，可重复或用逗号分隔")
-    run_cmd.add_argument("-c", "--city", default="上海,杭州",
-                         help="城市，可用「江浙沪」这类大区")
+    run_cmd.add_argument("-c", "--city", default="江浙沪",
+                         help="城市或大区（默认江浙沪，含泰州）")
     run_cmd.add_argument("-n", "--count", type=int, default=15, help="每个关键词×城市抓多少")
     run_cmd.add_argument("--target", type=int, default=20, help="本次想发多少条")
     run_cmd.add_argument("--buffer", type=float, default=2.0,
@@ -260,7 +260,7 @@ def cmd_list(cfg: Config, args) -> int:
         ai_terms=AI_TERMS + tuple(cfg.extra_ai_terms),
         exclude_terms=EXCLUDED_DOMAIN_TERMS + tuple(cfg.extra_exclude_terms),
     )
-    passed = rank(apply_filters(jobs, opts))
+    passed = rank(apply_filters(jobs, opts), cfg.priority_cities)
 
     state = State(cfg.state_path)
     if args.include_sent:
@@ -371,7 +371,7 @@ def cmd_run(cfg: Config, args) -> int:
             ai_terms=AI_TERMS + tuple(cfg.extra_ai_terms),
             exclude_terms=EXCLUDED_DOMAIN_TERMS + tuple(cfg.extra_exclude_terms),
         )
-        passed = rank(apply_filters(jobs, opts))
+        passed = rank(apply_filters(jobs, opts), cfg.priority_cities)
         state = State(cfg.state_path)
         unsent, already = partition_sent(passed, state)
         unsent, contacted = partition_by_company(unsent, state)
