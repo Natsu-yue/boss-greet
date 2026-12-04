@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import time
 from pathlib import Path
 
@@ -147,8 +148,31 @@ def partition_sent(jobs: list[Job], state: State) -> tuple[list[Job], list[Job]]
     return unsent, sent
 
 
+def company_key(name: str) -> str:
+    """公司名的归一化键，用于判断"是不是同一家公司"。
+
+    BOSS 上同一家公司常以不同写法出现：``森域星禾`` / ``森域星禾科技`` /
+    ``森域星禾（上海）有限公司``。按原字符串比对会把它们当成三家，于是重复打招呼。
+    """
+    # 先去掉括号里的内容（"森域星禾（上海）" → "森域星禾"），再清掉空白与符号
+    text = re.sub(r"[（(【\[].*?[）)】\]]", "", name or "")
+    text = re.sub(r"[\s\-_（）()【】\[\]·,，.。]", "", text)
+    suffixes = (
+        "股份有限公司", "有限责任公司", "有限公司", "集团", "科技", "技术",
+        "股份", "公司", "（中国）", "网络", "信息",
+    )
+    changed = True
+    while changed and text:
+        changed = False
+        for suffix in suffixes:
+            if text.endswith(suffix) and len(text) > len(suffix):
+                text = text[: -len(suffix)]
+                changed = True
+    return text
+
+
 def contacted_companies(state: State) -> set[str]:
-    """已经建立过聊天的公司名。
+    """已经建立过聊天的公司（归一化后的键）。
 
     HR 是按公司算的：同一家公司挂五个岗位，背后可能是同一个招聘账号。已经打过招呼
     的公司换个岗位再发一遍，对 HR 就是重复骚扰——这跟"同一个链接发两次"是两回事，
@@ -158,7 +182,7 @@ def contacted_companies(state: State) -> set[str]:
     for meta in state.data.get("sent", {}).values():
         company = str(meta.get("company") or "").strip()
         if company:
-            names.add(company)
+            names.add(company_key(company))
     return names
 
 
@@ -170,7 +194,7 @@ def partition_by_company(
     fresh: list[Job] = []
     skipped: list[Job] = []
     for job in jobs:
-        if job.company and job.company.strip() in companies:
+        if job.company and company_key(job.company) in companies:
             skipped.append(job)
         else:
             fresh.append(job)

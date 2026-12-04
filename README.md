@@ -76,6 +76,7 @@ boss-greet send --only 1,2,3          # 只打印，不碰浏览器
 | `boss-greet send --only 1-60 --target 50` | 一直发到成功 50 条为止（自动跨批） |
 | `boss-greet send --only 1,3,5 --rehearse` | 演练：打字但不发送，用于验证选择器 |
 | `boss-greet send --only 1,3,5 --retry-failed` | 允许重试失败过的岗位（已关闭的仍然跳过） |
+| `boss-greet send --only 1,3,5 --allow-same-company` | 允许给已打过招呼的公司发它的其他岗位 |
 | `boss-greet check [--only 1,3,5] [--prune]` | 逐个校验候选链接是否还开着；`--prune` 剔除失效岗位 |
 | `boss-greet scan [--only 1,3,5] [--limit N]` | 逐个读 JD 正文，标注学历/专业/经验/证书/院校门槛 |
 | `boss-greet send --only 1,3,5 --skip-mismatch` | 跳过 scan 判定为门槛不符的岗位 |
@@ -128,7 +129,8 @@ boss-greet send --only 1 --rehearse
 
 1. **`--yes` 才发送**。不带它只打印预览。
 2. **双配额**：`max_per_batch` 默认 10，`daily_cap` 默认 20，到顶就停。
-3. **不重复**：`state.json` 记录已发链接与已打扰的公司，重跑会跳过。
+3. **不重复**：`state.json` 记录已发链接与已打扰的公司，重跑会跳过。公司名会做归一化
+   （去括号、空白、`有限公司/科技/集团` 等后缀），所以「森域星禾」和「森域星禾科技」算同一家。
 4. **验证码即停**：页面出现滑块/限流提示时抛 `RiskControlError`，整批中止，不重试。
 5. **发送后回读校验**：读聊天记录里有没有这段文字，没有就标 `partial` 并在日志里留证据。
 6. **节奏随机**：岗位间 3-8 秒抖动，避免固定间隔这种明显的机器特征。

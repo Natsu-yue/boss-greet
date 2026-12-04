@@ -95,6 +95,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--retry-failed", action="store_true",
         help="允许重试失败过的岗位（已确认关闭的仍然跳过）",
     )
+    send_cmd.add_argument(
+        "--allow-same-company", action="store_true",
+        help="允许给已打过招呼的公司发它的其他岗位（默认跳过）",
+    )
 
     check_cmd = sub.add_parser(
         "check", help="逐个打开候选链接，检查岗位是否还开着（发之前先跑一遍）")
@@ -519,11 +523,13 @@ def cmd_send(cfg: Config, args) -> int:
             results = send_until(
                 session, jobs, cfg, state, args.target,
                 dry_run=False, rehearse=args.rehearse, retry_failed=args.retry_failed,
+                allow_same_company=args.allow_same_company,
             )
         else:
             results = send_batch(
                 session, jobs, cfg, state,
                 dry_run=False, rehearse=args.rehearse, retry_failed=args.retry_failed,
+                allow_same_company=args.allow_same_company,
             )
 
     if args.rehearse:

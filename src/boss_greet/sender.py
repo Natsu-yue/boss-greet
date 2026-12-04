@@ -18,7 +18,7 @@ from .browser import Session
 from .config import Config
 from .crawler import RiskControlError, _check_risk
 from .models import Job
-from .storage import State, append_log
+from .storage import State, append_log, company_key, partition_by_company
 
 CHAT_INPUT_SELECTORS = ("css:#chat-input", "css:.chat-input", "css:textarea.input-area")
 
@@ -497,6 +497,7 @@ def send_batch(
     log: bool = True,
     rehearse: bool = False,
     retry_failed: bool = False,
+    allow_same_company: bool = False,
 ) -> list[SendResult]:
     results: list[SendResult] = []
     budget = cfg.daily_cap - state.sent_today()
@@ -512,6 +513,31 @@ def send_batch(
         skipped = len(jobs) - len(queue)
         if skipped:
             print(f"跳过 {skipped} 个之前已经打过的岗位。")
+
+        if not allow_same_company:
+            queue, contacted = partition_by_company(queue, state)
+            if contacted:
+                print(f"跳过 {len(contacted)} 个岗位：公司已经打过招呼"
+                      f"（同一家公司换岗位也算重复）")
+                for job in contacted[:5]:
+                    print(f"   · {job.company} | {job.title}")
+                if len(contacted) > 5:
+                    print(f"   · …另有 {len(contacted) - 5} 个")
+
+            # 同一批里也别出现两家"同一家"：公司名归一化后相同的只留第一个
+            seen: set[str] = set()
+            deduped: list[Job] = []
+            same_batch = 0
+            for job in queue:
+                key = company_key(job.company)
+                if key and key in seen:
+                    same_batch += 1
+                    continue
+                seen.add(key)
+                deduped.append(job)
+            if same_batch:
+                print(f"跳过 {same_batch} 个岗位：与本批次里已选的岗位同属一家公司")
+            queue = deduped
 
         blocked = [(j, skip_reason(j, state, cfg, retry_failed)) for j in queue]
         blocked = [(j, reason) for j, reason in blocked if reason]

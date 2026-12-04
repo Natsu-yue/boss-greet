@@ -38,6 +38,20 @@ DIRECTIONS: dict[str, tuple[str, ...]] = {
     "低代码": ("低代码", "LowCode", "无代码", "零代码", "FDE"),
 }
 
+# 「方向命中」还不够：标题里有「开发」「工程师」的岗位太多了，单片机、机器人、
+# 平面设计都会命中。所以再加两条硬规则——必须真的有 AI 信号，且不能是明确排除的领域。
+AI_TERMS: tuple[str, ...] = (
+    "AI", "人工智能", "大模型", "LLM", "GPT", "AIGC", "智能体", "Agent",
+    "RAG", "Prompt", "提示词", "多模态", "生成式", "机器学习", "深度学习", "模型",
+)
+
+# 明确不要的方向：机器人/具身/硬件，以及 AIGC 里的设计、剪辑、内容制作岗
+EXCLUDED_DOMAIN_TERMS: tuple[str, ...] = (
+    "机器人", "具身", "四足", "巡检", "硬件", "单片机", "嵌入式", "电路", "机械",
+    "平面设计", "视觉设计", "美工", "插画", "剪辑", "摄影", "漫剧", "编导", "主播",
+    "制作", "短剧", "动画", "配音", "文案", "编剧",
+)
+
 
 @dataclass
 class FilterOptions:
@@ -83,6 +97,24 @@ def direction_hits(job: Job) -> list[str]:
     return [name for name, words in DIRECTIONS.items() if any(w in text for w in words)]
 
 
+def has_ai_signal(job: Job) -> bool:
+    """标题/标签里有没有 AI 相关词。
+
+    没有就是「通用开发岗」或「AIGC 设计岗」，不该进候选。
+    """
+    text = job.searchable()
+    return any(word.lower() in text.lower() for word in AI_TERMS)
+
+
+def excluded_domain(job: Job) -> str:
+    """命中排除方向时返回那个词，否则空串。"""
+    text = job.searchable()
+    for word in EXCLUDED_DOMAIN_TERMS:
+        if word in text:
+            return word
+    return ""
+
+
 def rejection_reason(job: Job, opts: FilterOptions) -> str | None:
     """不通过则返回原因，通过返回 None。"""
     title = job.title or ""
@@ -116,8 +148,14 @@ def rejection_reason(job: Job, opts: FilterOptions) -> str | None:
     if salary_floor(job) < opts.min_salary:
         return f"薪资低于 {opts.min_salary:.0f}K"
 
-    if opts.require_direction and not direction_hits(job):
-        return "方向不匹配"
+    if opts.require_direction:
+        domain = excluded_domain(job)
+        if domain:
+            return f"明确排除的方向（含「{domain}」）"
+        if not direction_hits(job):
+            return "方向不匹配"
+        if not has_ai_signal(job):
+            return "没有 AI 相关信号（纯通用开发/设计岗）"
 
     return None
 

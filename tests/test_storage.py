@@ -75,7 +75,8 @@ def test_contacted_companies_reads_state(tmp_path: Path):
     state = State(tmp_path / "state.json")
     state.mark_sent("a", {"company": "甲公司"})
     state.mark_sent("b", {"company": "乙公司"})
-    assert contacted_companies(state) == {"甲公司", "乙公司"}
+    # 返回的是归一化后的键（去掉了「公司」这类后缀）
+    assert contacted_companies(state) == {"甲", "乙"}
 
 
 def test_partition_by_company_skips_same_employer(tmp_path: Path):
@@ -122,3 +123,26 @@ def test_state_tracks_failures_and_closed(tmp_path: Path):
     assert reloaded.failure_count("a") == 2
     assert reloaded.is_closed("b")
     assert reloaded.data["attempts"]["a"]["last_error"] == "聊天输入框没出现"
+
+
+def test_company_key_ignores_suffixes_and_spaces():
+    from boss_greet.storage import company_key
+
+    assert company_key("森域星禾") == company_key("森域星禾科技有限公司")
+    assert company_key("森域星禾（上海）有限公司") == company_key("森域星禾")
+    assert company_key("北京字节跳动科技有限公司") != company_key("上海字节跳动科技有限公司")
+
+
+def test_partition_by_company_matches_normalized_names(tmp_path: Path):
+    from boss_greet.models import Job
+    from boss_greet.storage import partition_by_company
+
+    state = State(tmp_path / "state.json")
+    state.mark_sent("https://x/old", {"company": "森域星禾科技", "title": "Ai应用开发"})
+    jobs = [
+        Job(link="https://x/new1", title="agent开发", company="森域星禾"),
+        Job(link="https://x/new2", title="产品经理", company="另一家公司"),
+    ]
+    fresh, skipped = partition_by_company(jobs, state)
+    assert [j.link for j in fresh] == ["https://x/new2"]
+    assert [j.link for j in skipped] == ["https://x/new1"]

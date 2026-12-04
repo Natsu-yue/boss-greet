@@ -168,3 +168,65 @@ def test_send_batch_announces_cap_truncation(tmp_path, monkeypatch, capsys):
     assert "单次上限 2 个" in out
     assert "剩下 3 个留到下一批" in out
     assert len(calls) == 2
+
+
+def _fake_batch_env(monkeypatch):
+    from boss_greet import sender as sender_mod
+
+    calls = []
+
+    def fake_send_one(session, job, text, dry_run=False, rehearse=False):
+        calls.append(job.company)
+        return sender_mod.SendResult(link=job.link, company=job.company,
+                                     title=job.title, status="applied")
+
+    monkeypatch.setattr(sender_mod, "send_one", fake_send_one)
+    monkeypatch.setattr(sender_mod.time, "sleep", lambda *_: None)
+    return sender_mod, calls
+
+
+def test_send_batch_dedupes_same_company_within_batch(tmp_path, monkeypatch):
+    from boss_greet.config import Config
+    from boss_greet.storage import State
+
+    sender_mod, calls = _fake_batch_env(monkeypatch)
+    cfg = Config(max_per_batch=10, daily_cap=10)
+    cfg.delay.base = 0
+    cfg.delay.jitter = 0
+    jobs = [
+        Job(link="https://x/1", title="Ai应用开发", company="森域星禾"),
+        Job(link="https://x/2", title="agent开发", company="森域星禾"),
+        Job(link="https://x/3", title="产品经理", company="别的公司"),
+    ]
+    sender_mod.send_batch(None, jobs, cfg, State(tmp_path / "s.json"))
+    assert calls == ["森域星禾", "别的公司"]
+
+
+def test_send_batch_skips_company_already_contacted(tmp_path, monkeypatch):
+    from boss_greet.config import Config
+    from boss_greet.storage import State
+
+    sender_mod, calls = _fake_batch_env(monkeypatch)
+    cfg = Config(max_per_batch=10, daily_cap=10)
+    cfg.delay.base = 0
+    cfg.delay.jitter = 0
+    state = State(tmp_path / "s.json")
+    state.mark_sent("https://x/old", {"company": "森域星禾科技", "title": "旧岗位"})
+    jobs = [Job(link="https://x/1", title="Ai应用开发", company="森域星禾")]
+    sender_mod.send_batch(None, jobs, cfg, state)
+    assert calls == []
+
+
+def test_send_batch_allow_same_company_bypasses_check(tmp_path, monkeypatch):
+    from boss_greet.config import Config
+    from boss_greet.storage import State
+
+    sender_mod, calls = _fake_batch_env(monkeypatch)
+    cfg = Config(max_per_batch=10, daily_cap=10)
+    cfg.delay.base = 0
+    cfg.delay.jitter = 0
+    state = State(tmp_path / "s.json")
+    state.mark_sent("https://x/old", {"company": "森域星禾科技", "title": "旧岗位"})
+    jobs = [Job(link="https://x/1", title="Ai应用开发", company="森域星禾")]
+    sender_mod.send_batch(None, jobs, cfg, state, allow_same_company=True)
+    assert calls == ["森域星禾"]

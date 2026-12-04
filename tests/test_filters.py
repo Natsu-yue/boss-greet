@@ -4,6 +4,8 @@ from boss_greet.filters import (
     clean_title,
     degree_rank,
     direction_hits,
+    excluded_domain,
+    has_ai_signal,
     rank,
     rejection_reason,
     salary_floor,
@@ -112,3 +114,63 @@ def test_clean_title_strips_noise():
 
 def test_clean_title_keeps_plain_title():
     assert clean_title("后端开发工程师") == "后端开发工程师"
+
+# ---- 方向过滤：AI 信号 + 排除领域（2026-12-04 新增）----
+
+def make(title: str, tags: str = "") -> Job:
+    return Job(
+        link="https://x/1", title=title, company="测试科技",
+        tags=tags, salary="200-300元/天",
+    )
+
+
+def test_ai_signal_present_for_real_ai_jobs():
+    assert has_ai_signal(make("AI应用开发实习生"))
+    assert has_ai_signal(make("大模型产品经理"))
+    assert has_ai_signal(make("AIGC提示词工程师"))
+    assert has_ai_signal(make("算法工程师", tags="大模型"))
+
+
+def test_ai_signal_absent_for_generic_dev():
+    assert not has_ai_signal(make("全栈工程师"))
+    assert not has_ai_signal(make("后端开发工程师"))
+    assert not has_ai_signal(make("单片机全栈工程师"))
+
+
+def test_excluded_domain_catches_robot_and_design():
+    assert excluded_domain(make("四足机器人巡检开发工程师")) == "机器人"
+    assert excluded_domain(make("具身解决方案实习生")) == "具身"
+    assert excluded_domain(make("AIGC平面设计师（实习生）")) == "平面设计"
+    assert excluded_domain(make("AI应用开发实习生")) == ""
+
+
+def test_robot_job_is_rejected():
+    reason = rejection_reason(make("四足机器人巡检开发工程师"), FilterOptions(intern=True))
+    assert reason and "排除" in reason
+
+
+def test_aigc_designer_is_rejected():
+    reason = rejection_reason(make("AIGC平面设计师（实习生）"), FilterOptions(intern=True))
+    assert reason and "排除" in reason
+
+
+def test_generic_dev_without_ai_is_rejected():
+    reason = rejection_reason(make("后端开发工程师"), FilterOptions(intern=True))
+    assert reason and "AI" in reason
+
+
+def test_content_production_is_rejected():
+    reason = rejection_reason(make("AIGC制作（小白友好/包食宿）"), FilterOptions(intern=True))
+    assert reason and "排除" in reason
+
+
+def test_real_ai_job_passes():
+    opts = FilterOptions(intern=True)
+    assert rejection_reason(make("AI应用开发实习生"), opts) is None
+    assert rejection_reason(make("大模型产品实习生"), opts) is None
+    assert rejection_reason(make("AIGC提示词工程师"), opts) is None
+
+
+def test_direction_filter_can_be_disabled():
+    opts = FilterOptions(intern=True, require_direction=False)
+    assert rejection_reason(make("单片机全栈工程师"), opts) is None
