@@ -309,7 +309,8 @@ def cmd_export(cfg: Config, args) -> int:
     rows = collect_rows(state, cfg.logs_dir, cfg.shortlist_path, since=args.since)
     if not rows:
         print("没有可导出的记录")
-        return 1
+        # 返回 0：没记录不是错误，脚本里调用不该被当成失败
+        return 0
 
     if args.format == "csv":
         text = render_csv(rows)

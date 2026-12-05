@@ -127,3 +127,18 @@ def test_prune_closed_removes_and_reindexes():
 
     assert [r["link"] for r in keep] == ["a", "c"]
     assert [r["index"] for r in keep] == [1, 2]
+
+
+def test_export_with_no_records_is_not_an_error(tmp_path, capsys):
+    """没有记录不是错误：脚本里调用 export 不该拿到非零退出码。"""
+    from boss_greet.cli import cmd_export
+    from boss_greet.config import Config
+
+    class Args:
+        since = None
+        format = "md"
+        out = None
+
+    cfg = Config.load(tmp_path)
+    assert cmd_export(cfg, Args()) == 0
+    assert "没有可导出的记录" in capsys.readouterr().out

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "boss-greet"
-version = "0.9.1"
+version = "0.9.2"
 description = "BOSS 直聘自动打招呼 CLI：本地运行、限速、可审计，默认只打招呼不发简历附件"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,7 +31,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+# 上限是有意的：ruff 每个大版本都会加新规则，不锁的话哪天升级就 CI 变红，而代码没动
+dev = ["pytest>=8,<10", "ruff>=0.6,<1.0"]
 
 [project.scripts]
 boss-greet = "boss_greet.cli:main"

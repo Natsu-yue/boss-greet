@@ -35,14 +35,53 @@ boss-greet send --only 1,2,3 --yes                    # 3. 逐条打招呼（带
 
 ## 安装
 
-需要 Python 3.10+ 和 Chrome（或 Edge）。
+需要 **Python 3.10+** 和 Chrome（或 Edge）。
 
 ```bash
 pip install git+https://gitee.com/Natsu_yue/boss-greet.git
 # 或克隆后：
 git clone https://gitee.com/Natsu_yue/boss-greet.git && cd boss-greet
 pip install -e .
+
+# 想跑测试/lint（可选）
+pip install -e ".[dev]"
 ```
+
+### 装不上时先看这两条
+
+**1. 卡在下载依赖 → 换国内镜像**
+
+国内直连 pypi.org 经常超时，报错长这样：
+
+```
+ERROR: Could not find a version that satisfies the requirement DrissionPage>=4.1,<5
+ERROR: No matching distribution found for DrissionPage>=4.1,<5
+```
+
+这不是包不存在，是连不上源。加镜像即可：
+
+```bash
+pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple
+# 永久生效：
+pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+**2. 报 `File "setup.py" or "setup.cfg" not found` → Python 版本太老**
+
+这个报错**和 setup.py 无关**。真实原因是 Python 低于 3.10 时，自带的旧版 pip 读不懂
+`pyproject.toml` 里的现代元数据，于是把错误报到了别处。先确认版本：
+
+```bash
+python --version    # 需要 3.10 / 3.11 / 3.12
+```
+
+Windows 上装了多个版本时，用 `py -3.11 -m pip install -e .` 指定解释器。
+
+### 版本支持
+
+CI 会在 Ubuntu 与 Windows 上跑 Python 3.10 / 3.11 / 3.12 三套组合，全部通过才算合格。
+依赖里对开发工具锁了上限（`ruff<1.0`、`pytest<10`），避免工具升级把构建弄红。
+
 
 ## 快速开始
 

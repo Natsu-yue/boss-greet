@@ -3,6 +3,27 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 每次发版记录「改了什么、为什么改」，以及是否影响已有用法。
 
+## [0.9.2] - 2026-12-05
+
+### 修复（可复现性）
+
+做了一次干净环境复现（从 GitHub 克隆到空目录 + 独立 venv），发现两个会让人卡住的问题：
+
+- **国内直连 PyPI 装不上依赖**：报 `Could not find a version that satisfies ...`，
+  看起来像包不存在，实际是连不上源。README 现在给出镜像用法
+  （`-i https://pypi.tuna.tsinghua.edu.cn/simple`）和永久配置方式。
+- **Python 3.8 的报错完全误导**：`File "setup.py" or "setup.cfg" not found` 的真实原因
+  是旧版 pip 读不懂 `pyproject.toml` 的 PEP 621 元数据。README 现在明确解释这条报错，
+  并给出 `py -3.11 -m pip install` 的指定解释器写法。
+- **dev 依赖锁上限**：`pytest>=8,<10`、`ruff>=0.6,<1.0`。ruff 每个大版本都会加新规则，
+  不锁的话将来升级会让 CI 变红而代码没动。
+- **`export` 无记录时返回 0**：没记录不是错误，脚本里调用不该被判失败。
+
+### 复现验证
+
+干净环境（Python 3.11 + 清华镜像）结果：11 个命令全部可用、`init/cities/status/list`
+行为正确、**121 个测试全过**、`ruff` 干净、仓库无本地数据混入、Gitee 安装路径可达。
+
 ## [0.9.1] - 2026-12-04
 
 ### 修复
