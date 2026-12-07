@@ -210,3 +210,22 @@ def test_degree_words_in_title_are_rejected():
 def test_bachelor_titles_not_rejected_by_degree_word():
     opts = FilterOptions(intern=True)
     assert rejection_reason(make("AI产品实习生（本科及以上）"), opts) is None
+
+
+def test_manufacturing_rnd_is_rejected():
+    """真实误投案例：调味料研发员曾被当成开发岗发出去。"""
+    opts = FilterOptions(intern=True)
+    for title in (
+        "调味料研发员",
+        "食品研发工程师",
+        "化工材料研发员",
+        "制药工艺工程师",
+    ):
+        reason = rejection_reason(make(title), opts)
+        assert reason and "排除" in reason, title
+
+
+def test_software_dev_still_passes():
+    opts = FilterOptions(intern=True)
+    for title in ("AI应用研发实习生", "大模型研发工程师", "Java开发工程师"):
+        assert rejection_reason(make(title), opts) is None, title
