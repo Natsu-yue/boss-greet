@@ -229,3 +229,18 @@ def test_software_dev_still_passes():
     opts = FilterOptions(intern=True)
     for title in ("AI应用研发实习生", "大模型研发工程师", "Java开发工程师"):
         assert rejection_reason(make(title), opts) is None, title
+
+
+def test_factory_line_titles_rejected():
+    """今天真实误投的第二批：抛光工程师、整车测评这类也能命中「工程师/测评」。"""
+    opts = FilterOptions(intern=True)
+    for title in ("抛光工程师", "助理整车测评工程师（电动车）", "注塑工艺工程师", "产线质检员"):
+        reason = rejection_reason(make(title), opts)
+        assert reason and "排除" in reason, title
+
+
+def test_generic_software_still_passes_under_option_c():
+    """C 口径：通用开发岗保留，只挡制造业。"""
+    opts = FilterOptions(intern=True)
+    for title in ("全栈工程师", "后端开发工程师", "系统工程师", "游戏开发工程师"):
+        assert rejection_reason(make(title), opts) is None, title
